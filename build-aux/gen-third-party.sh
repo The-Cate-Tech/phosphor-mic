@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 T="x86_64-unknown-linux-gnu"
 tree() {
-    cargo tree --locked -e "$1" --target "$T" --prefix none --format '{p}|{l}' \
+    cargo tree --locked --color never -e "$1" --target "$T" --prefix none --format '{p}|{l}' \
         | sed 's/ (\*)//; s/ (proc-macro)//' | grep -v '^phosphor-mic ' | sort -u
 }
 RUNTIME="$(tree normal)"

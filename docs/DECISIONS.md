@@ -198,6 +198,20 @@ for a reason the sandbox couldn't show:
   bindgen needs at build time. Added the `org.freedesktop.Sdk.Extension.llvm20`
   build extension. It's build-time only and not in the finished Flatpak.
 
+### D-22 · Second CI run (two more fixes)
+With D-21 in, tests passed and **the AppImage built on GitHub for the first
+time**. Two jobs still failed:
+* **License check:** CI sets `CARGO_TERM_COLOR=always`, so `cargo tree` wrapped
+  its "(*)" duplicate marker in color codes and the allow-list match missed
+  every duplicated crate. The script now passes `--color never`. No license
+  was actually wrong.
+* **Flatpak:** the `gnome-50` CI image ships the GNOME 50 SDK preinstalled, and
+  updating it inside the container failed with "Invalid cross-device link" (a
+  Docker overlay filesystem limit), then crashed. The job now uses the
+  `freedesktop-25.08` image, where flatpak-builder installs the GNOME 50 SDK
+  fresh instead of updating it. (A `gnome-51` image exists too; staying on 50
+  until there's a reason to move, since Rocky 10's GNOME is older still.)
+
 ---
 
 ## Not yet verified (0.1.0)

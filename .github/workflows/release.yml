@@ -37,7 +37,10 @@ jobs:
   flatpak:
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      # Freedesktop image: GNOME 50 SDK gets a fresh install. Updating the
+      # preinstalled SDK in the gnome-50 image failed with "Invalid cross-device
+      # link" (overlay filesystem), see DECISIONS.md D-22.
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     steps:
       - uses: actions/checkout@v4
