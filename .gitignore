@@ -1,0 +1,8 @@
+/target
+/build-aux/appimage/work
+/build-aux/appimage/*.AppImage
+/.flatpak-builder
+/flatpak-build
+/repo
+*.flatpak
+/build-aux/appimage/*.tar

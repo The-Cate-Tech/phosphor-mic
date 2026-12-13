@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.the_cate_tech.PhosphorMic</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Phosphor Mic</name>
+  <summary>Problem-first microphone tuner</summary>
+  <developer id="io.github.the_cate_tech">
+    <name>Cate-Tech</name>
+  </developer>
+  <description>
+    <p>
+      Phosphor Mic creates a “Phosphor Mic” virtual microphone. Pick it in OBS,
+      Discord or your browser and your voice comes through cleaned up.
+    </p>
+    <p>Instead of a wall of plugins, you get one slider per thing you can hear:</p>
+    <ul>
+      <li>Pops: dynamic low-cut that only acts on plosive bursts</li>
+      <li>Room echo: shortens the ring between words</li>
+      <li>Harsh S: de-esser</li>
+      <li>Level swings: gentle leveler with automatic make-up gain</li>
+      <li>Rumble cut, input and output gain, and a −1 dBFS safety limiter</li>
+    </ul>
+    <p>
+      A coach line tells you plainly what software can't fix (clipping, distance,
+      pops from aiming into the mic), and a record button saves raw and processed
+      takes side by side.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.the_cate_tech.PhosphorMic.desktop</launchable>
+  <url type="homepage">https://github.com/The-Cate-Tech/phosphor-mic</url>
+  <url type="bugtracker">https://github.com/The-Cate-Tech/phosphor-mic/issues</url>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-13">
+      <description>
+        <p>First release: virtual mic, five fixes, meters, coach, A/B and recording.</p>
+      </description>
+    </release>
+  </releases>
+</component>

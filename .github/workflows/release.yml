@@ -1,0 +1,62 @@
+name: Release
+
+# Push a tag like v0.1.0 to build the AppImage and Flatpak bundle and attach
+# both to a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          # deb-src lets the build fetch the bundled libraries' source code.
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libpipewire-0.3-dev \
+            clang pkg-config wget file librsvg2-dev dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: bash build-aux/appimage/build-appimage.sh
+        env:
+          WITH_SOURCES: "1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: |
+            build-aux/appimage/*.AppImage
+            build-aux/appimage/phosphor-mic-bundled-sources-*.tar
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: phosphor-mic.flatpak
+          manifest-path: build-aux/flatpak/io.github.the_cate_tech.PhosphorMic.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [appimage, flatpak]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

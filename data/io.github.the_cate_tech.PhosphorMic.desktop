@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Phosphor Mic
+GenericName=Microphone Tuner
+Comment=Tame pops, room echo, harsh S and level swings with a virtual microphone
+Exec=phosphor-mic
+Icon=io.github.the_cate_tech.PhosphorMic
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=microphone;mic;voice;audio;pipewire;plosive;de-esser;compressor;streaming;
+StartupNotify=true
+SingleMainWindow=true

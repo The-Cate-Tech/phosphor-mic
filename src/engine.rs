@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Dennis Walter Godowsky
+//! PipeWire side. Runs its own thread with a PipeWire main loop and owns:
+//!
+//! * a **capture stream** pulling mono 48 kHz float from the chosen mic,
+//!   running the DSP chain on PipeWire's real-time data thread;
+//! * an **output stream** published as an `Audio/Source` node named
+//!   "Phosphor Mic" that any app (OBS, browsers, Discord…) can pick;
+//! * a **registry listener** that keeps the list of available mics fresh.
+//!
+//! The two streams share a node group so PipeWire drives them from the same
+//! clock. A small ring buffer sits between them; the output side trims it so
+//! latency can't creep up.
+
+use crate::dsp::Processor;
+use crate::params::{Meters, Params, SharedParams};
+use pipewire as pw;
+use pw::properties::properties;
+use pw::spa;
+use pw::stream::{StreamFlags, StreamListener, StreamRc, StreamState};
+use ringbuf::traits::{Consumer, Observer, Producer, Split};
+use ringbuf::{HeapProd, HeapRb};
+use spa::pod::Pod;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+pub const RATE: u32 = 48_000;
+pub const OUTPUT_NODE_NAME: &str = "phosphor_mic";
+const OUTPUT_DESCRIPTION: &str = "Phosphor Mic";
+const MAX_BLOCK: usize = 8192;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: u32,
+    /// `node.name`, used as the stream target.
+    pub name: String,
+    /// Human-readable label.
+    pub description: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum InputState {
+    #[default]
+    Connecting,
+    Running,
+    Paused,
+    Error,
+}
+
+/// Everything the GUI and the audio side share.
+pub struct Shared {
+    pub params: SharedParams,
+    pub meters: Meters,
+    pub devices: Mutex<Vec<Device>>,
+    pub devices_gen: AtomicU64,
+    pub input_state: Mutex<InputState>,
+    /// True while at least one app is pulling from the Phosphor Mic node.
+    pub output_in_use: AtomicBool,
+    pub recording: AtomicBool,
+    pub last_take: Mutex<Option<PathBuf>>,
+    /// One-shot message for the GUI (errors, notices).
+    pub message: Mutex<Option<String>>,
+    pub shutdown: AtomicBool,
+}
+
+impl Shared {
+    pub fn set_message(&self, m: String) {
+        eprintln!("phosphor-mic: {m}");
+        *self.message.lock().unwrap() = Some(m);
+    }
+}
+
+enum Cmd {
+    SetInput(Option<String>),
+    Quit,
+}
+
+pub struct Engine {
+    pub shared: Arc<Shared>,
+    tx: pw::channel::Sender<Cmd>,
+    pw_thread: Option<JoinHandle<()>>,
+    rec_thread: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    pub fn start(params: Params, input: Option<String>) -> Engine {
+        let shared = Arc::new(Shared {
+            params: SharedParams::new(params),
+            meters: Meters::default(),
+            devices: Mutex::new(Vec::new()),
+            devices_gen: AtomicU64::new(0),
+            input_state: Mutex::new(InputState::Connecting),
+            output_in_use: AtomicBool::new(false),
+            recording: AtomicBool::new(false),
+            last_take: Mutex::new(None),
+            message: Mutex::new(None),
+            shutdown: AtomicBool::new(false),
+        });
+
+        // ~2 s of (raw, processed) pairs for the recorder.
+        let (rec_prod, rec_cons) = HeapRb::<f32>::new(RATE as usize * 4).split();
+        let rec_shared = shared.clone();
+        let rec_thread = std::thread::Builder::new()
+            .name("phosphor-rec".into())
+            .spawn(move || crate::recorder::run(rec_cons, rec_shared, RATE))
+            .expect("spawn recorder thread");
+
+        let (tx, rx) = pw::channel::channel::<Cmd>();
+        let pw_shared = shared.clone();
+        let pw_thread = std::thread::Builder::new()
+            .name("phosphor-pw".into())
+            .spawn(move || {
+                if let Err(e) = pw_main(pw_shared.clone(), rx, rec_prod, input) {
+                    *pw_shared.input_state.lock().unwrap() = InputState::Error;
+                    pw_shared.set_message(format!(
+                        "Couldn't connect to PipeWire: {e}. Is PipeWire running?"
+                    ));
+                }
+            })
+            .expect("spawn pipewire thread");
+
+        Engine {
+            shared,
+            tx,
+            pw_thread: Some(pw_thread),
+            rec_thread: Some(rec_thread),
+        }
+    }
+
+    /// `None` follows the system default microphone.
+    pub fn set_input(&self, node_name: Option<String>) {
+        let _ = self.tx.send(Cmd::SetInput(node_name));
+    }
+
+    pub fn set_params(&self, p: &Params) {
+        self.shared.params.store(p);
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shared.recording.store(false, Ordering::Relaxed);
+        self.shared.shutdown.store(true, Ordering::Relaxed);
+        let _ = self.tx.send(Cmd::Quit);
+        if let Some(t) = self.pw_thread.take() {
+            let _ = t.join();
+        }
+        if let Some(t) = self.rec_thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+// ------------------------------------------------------------ pw thread --
+
+/// State the capture callback needs. Lives behind a mutex so a replacement
+/// capture stream (mic change) can take it over; the real-time callback only
+/// ever `try_lock`s it, so it never blocks.
+struct Pipeline {
+    dsp: Processor,
+    out_prod: HeapProd<f32>,
+    rec_prod: HeapProd<f32>,
+    raw: Vec<f32>,
+    work: Vec<f32>,
+    pairs: Vec<f32>,
+}
+
+struct CaptureData {
+    pipeline: Arc<Mutex<Pipeline>>,
+    shared: Arc<Shared>,
+}
+
+struct OutputData {
+    cons: ringbuf::HeapCons<f32>,
+    scratch: Vec<f32>,
+}
+
+struct Capture {
+    stream: StreamRc,
+    _listener: StreamListener<CaptureData>,
+}
+
+fn format_params() -> Vec<u8> {
+    let mut info = spa::param::audio::AudioInfoRaw::new();
+    info.set_format(spa::param::audio::AudioFormat::F32LE);
+    info.set_rate(RATE);
+    info.set_channels(1);
+    let mut position = [0; spa::param::audio::MAX_CHANNELS];
+    position[0] = spa::sys::SPA_AUDIO_CHANNEL_MONO;
+    info.set_position(position);
+    spa::pod::serialize::PodSerializer::serialize(
+        std::io::Cursor::new(Vec::new()),
+        &spa::pod::Value::Object(spa::pod::Object {
+            type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+            id: spa::param::ParamType::EnumFormat.as_raw(),
+            properties: info.into(),
+        }),
+    )
+    .expect("serialize format")
+    .0
+    .into_inner()
+}
+
+fn pw_main(
+    shared: Arc<Shared>,
+    rx: pw::channel::Receiver<Cmd>,
+    rec_prod: HeapProd<f32>,
+    initial_input: Option<String>,
+) -> Result<(), pw::Error> {
+    pw::init();
+    let mainloop = pw::main_loop::MainLoopRc::new(None)?;
+    let context = pw::context::ContextRc::new(&mainloop, None)?;
+    let core = context.connect_rc(None)?;
+    let group = format!("phosphor-mic-{}", std::process::id());
+
+    // ---- ring between capture and output (0.5 s max) ----
+    let (out_prod, out_cons) = HeapRb::<f32>::new(RATE as usize / 2).split();
+
+    let pipeline = Arc::new(Mutex::new(Pipeline {
+        dsp: Processor::new(RATE as f32, shared.params.load()),
+        out_prod,
+        rec_prod,
+        raw: vec![0.0; MAX_BLOCK],
+        work: vec![0.0; MAX_BLOCK],
+        pairs: vec![0.0; MAX_BLOCK * 2],
+    }));
+
+    // ---- output: the virtual microphone ----
+    let output = StreamRc::new(
+        core.clone(),
+        OUTPUT_DESCRIPTION,
+        properties! {
+            *pw::keys::MEDIA_TYPE => "Audio",
+            *pw::keys::MEDIA_CLASS => "Audio/Source",
+            *pw::keys::NODE_NAME => OUTPUT_NODE_NAME,
+            *pw::keys::NODE_DESCRIPTION => OUTPUT_DESCRIPTION,
+            *pw::keys::NODE_GROUP => group.as_str(),
+            "node.link-group" => group.as_str(),
+            *pw::keys::NODE_LATENCY => "256/48000",
+            *pw::keys::AUDIO_CHANNELS => "1",
+            "audio.position" => "MONO",
+            "media.icon-name" => "audio-input-microphone",
+        },
+    )?;
+    let _out_listener = output
+        .add_local_listener_with_user_data(OutputData {
+            cons: out_cons,
+            scratch: vec![0.0; MAX_BLOCK],
+        })
+        .process(|stream, d| {
+            let Some(mut buffer) = stream.dequeue_buffer() else {
+                return;
+            };
+            let requested = buffer.requested() as usize;
+            let datas = buffer.datas_mut();
+            if datas.is_empty() {
+                return;
+            }
+            let data = &mut datas[0];
+            let n = if let Some(bytes) = data.data() {
+                let max = (bytes.len() / 4).min(MAX_BLOCK);
+                let n = if requested > 0 {
+                    requested.min(max)
+                } else {
+                    max
+                };
+                // Keep latency bounded: never hold more than ~3 cycles.
+                let excess = d.cons.occupied_len().saturating_sub(n * 3);
+                if excess > 0 {
+                    d.cons.skip(excess);
+                }
+                let got = d.cons.pop_slice(&mut d.scratch[..n]);
+                d.scratch[got..n].fill(0.0);
+                for (dst, s) in bytes.chunks_exact_mut(4).zip(&d.scratch[..n]) {
+                    dst.copy_from_slice(&s.to_le_bytes());
+                }
+                n
+            } else {
+                0
+            };
+            let chunk = data.chunk_mut();
+            *chunk.offset_mut() = 0;
+            *chunk.stride_mut() = 4;
+            *chunk.size_mut() = (n * 4) as u32;
+        })
+        .register()?;
+
+    let fmt = format_params();
+    let mut params = [Pod::from_bytes(&fmt).expect("pod")];
+    output.connect(
+        spa::utils::Direction::Output,
+        None,
+        StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS,
+        &mut params,
+    )?;
+
+    // ---- capture: built (and rebuilt on mic change) by this closure ----
+    let capture: Rc<RefCell<Option<Capture>>> = Rc::new(RefCell::new(None));
+    let make_capture = {
+        let core = core.clone();
+        let shared = shared.clone();
+        let pipeline = pipeline.clone();
+        let group = group.clone();
+        let capture = capture.clone();
+        move |target: Option<String>| -> Result<(), pw::Error> {
+            // Drop the old stream first so we never double-feed the ring.
+            if let Some(old) = capture.borrow_mut().take() {
+                let _ = old.stream.disconnect();
+            }
+            *shared.input_state.lock().unwrap() = InputState::Connecting;
+
+            let mut props = properties! {
+                *pw::keys::MEDIA_TYPE => "Audio",
+                *pw::keys::MEDIA_CATEGORY => "Capture",
+                *pw::keys::MEDIA_ROLE => "Communication",
+                *pw::keys::NODE_NAME => "phosphor_mic_input",
+                *pw::keys::NODE_DESCRIPTION => "Phosphor Mic (input)",
+                *pw::keys::NODE_GROUP => group.as_str(),
+                // Same link group as the output: the session manager will never
+                // wire Phosphor Mic back into its own input (no feedback loop).
+                "node.link-group" => group.as_str(),
+                *pw::keys::NODE_LATENCY => "256/48000",
+                *pw::keys::NODE_ALWAYS_PROCESS => "true",
+                *pw::keys::AUDIO_CHANNELS => "1",
+            };
+            if let Some(t) = target.as_deref() {
+                props.insert("target.object", t);
+            }
+            let stream = StreamRc::new(core.clone(), "Phosphor Mic (input)", props)?;
+            let st_shared = shared.clone();
+            let listener = stream
+                .add_local_listener_with_user_data(CaptureData {
+                    pipeline: pipeline.clone(),
+                    shared: shared.clone(),
+                })
+                .state_changed(move |_, _, _old, new| {
+                    let s = match new {
+                        StreamState::Streaming => InputState::Running,
+                        StreamState::Paused => InputState::Paused,
+                        StreamState::Error(e) => {
+                            st_shared.set_message(format!("Microphone stream error: {e}"));
+                            InputState::Error
+                        }
+                        _ => InputState::Connecting,
+                    };
+                    *st_shared.input_state.lock().unwrap() = s;
+                })
+                .process(|stream, d| {
+                    let Some(mut buffer) = stream.dequeue_buffer() else {
+                        return;
+                    };
+                    let datas = buffer.datas_mut();
+                    if datas.is_empty() {
+                        return;
+                    }
+                    let data = &mut datas[0];
+                    let size = data.chunk().size() as usize;
+                    let Some(bytes) = data.data() else { return };
+                    let n = (size.min(bytes.len()) / 4).min(MAX_BLOCK);
+                    // Never block the real-time thread.
+                    let Ok(mut guard) = d.pipeline.try_lock() else {
+                        return;
+                    };
+                    let pl = &mut *guard;
+                    for (dst, src) in pl.raw[..n].iter_mut().zip(bytes.chunks_exact(4)) {
+                        *dst = f32::from_le_bytes([src[0], src[1], src[2], src[3]]);
+                    }
+                    pl.work[..n].copy_from_slice(&pl.raw[..n]);
+                    pl.dsp.set_params(d.shared.params.load());
+                    let stats = pl.dsp.process(&mut pl.work[..n]);
+                    d.shared.meters.publish(&stats);
+                    let _ = pl.out_prod.push_slice(&pl.work[..n]);
+                    if d.shared.recording.load(Ordering::Relaxed) {
+                        for i in 0..n {
+                            pl.pairs[2 * i] = pl.raw[i];
+                            pl.pairs[2 * i + 1] = pl.work[i];
+                        }
+                        let _ = pl.rec_prod.push_slice(&pl.pairs[..2 * n]);
+                    }
+                })
+                .register()?;
+
+            let fmt = format_params();
+            let mut params = [Pod::from_bytes(&fmt).expect("pod")];
+            stream.connect(
+                spa::utils::Direction::Input,
+                None,
+                StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS,
+                &mut params,
+            )?;
+            *capture.borrow_mut() = Some(Capture {
+                stream,
+                _listener: listener,
+            });
+            Ok(())
+        }
+    };
+    let make_capture = Rc::new(make_capture);
+    make_capture(initial_input)?;
+
+    // ---- device list + "is any app using us?" ----
+    // A stream reports "running" even with nothing attached, so instead we
+    // watch the registry for links whose output is the Phosphor Mic node.
+    #[derive(Default)]
+    struct Watch {
+        our_node: Option<u32>,
+        // link id -> output node id
+        links: std::collections::HashMap<u32, u32>,
+    }
+    impl Watch {
+        fn in_use(&self) -> bool {
+            self.our_node
+                .is_some_and(|n| self.links.values().any(|&out| out == n))
+        }
+    }
+    let watch = Rc::new(RefCell::new(Watch::default()));
+    let registry = core.get_registry_rc()?;
+    let reg_shared = shared.clone();
+    let rm_shared = shared.clone();
+    let reg_watch = watch.clone();
+    let rm_watch = watch.clone();
+    let _reg_listener = registry
+        .add_listener_local()
+        .global(move |g| {
+            let Some(props) = g.props else { return };
+            match g.type_ {
+                pw::types::ObjectType::Link => {
+                    let out = props
+                        .get("link.output.node")
+                        .and_then(|v| v.parse::<u32>().ok());
+                    if let Some(out) = out {
+                        let mut w = reg_watch.borrow_mut();
+                        w.links.insert(g.id, out);
+                        reg_shared
+                            .output_in_use
+                            .store(w.in_use(), Ordering::Relaxed);
+                    }
+                }
+                pw::types::ObjectType::Node => {
+                    let class = props.get("media.class").unwrap_or_default();
+                    let name = props.get("node.name").unwrap_or_default().to_string();
+                    if name == OUTPUT_NODE_NAME {
+                        let mut w = reg_watch.borrow_mut();
+                        w.our_node = Some(g.id);
+                        reg_shared
+                            .output_in_use
+                            .store(w.in_use(), Ordering::Relaxed);
+                        return;
+                    }
+                    // Any kind of source: hardware, Bluetooth, or virtual.
+                    if !class.starts_with("Audio/Source") || name.is_empty() {
+                        return;
+                    }
+                    let description = props
+                        .get("node.description")
+                        .or_else(|| props.get("node.nick"))
+                        .unwrap_or(&name)
+                        .to_string();
+                    let mut list = reg_shared.devices.lock().unwrap();
+                    list.retain(|d| d.id != g.id);
+                    list.push(Device {
+                        id: g.id,
+                        name,
+                        description,
+                    });
+                    list.sort_by(|a, b| a.description.cmp(&b.description));
+                    reg_shared.devices_gen.fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {}
+            }
+        })
+        .global_remove(move |id| {
+            {
+                let mut w = rm_watch.borrow_mut();
+                if w.links.remove(&id).is_some() || w.our_node == Some(id) {
+                    if w.our_node == Some(id) {
+                        w.our_node = None;
+                    }
+                    rm_shared.output_in_use.store(w.in_use(), Ordering::Relaxed);
+                }
+            }
+            let mut list = rm_shared.devices.lock().unwrap();
+            let before = list.len();
+            list.retain(|d| d.id != id);
+            if list.len() != before {
+                rm_shared.devices_gen.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .register();
+
+    // ---- commands from the GUI ----
+    let ml = mainloop.clone();
+    let cmd_shared = shared.clone();
+    let mc = make_capture.clone();
+    let _rx = rx.attach(mainloop.loop_(), move |cmd| match cmd {
+        Cmd::SetInput(target) => {
+            if let Err(e) = mc(target) {
+                *cmd_shared.input_state.lock().unwrap() = InputState::Error;
+                cmd_shared.set_message(format!("Couldn't open that microphone: {e}"));
+            }
+        }
+        Cmd::Quit => ml.quit(),
+    });
+
+    mainloop.run();
+
+    if let Some(c) = capture.borrow_mut().take() {
+        let _ = c.stream.disconnect();
+    }
+    let _ = output.disconnect();
+    Ok(())
+}

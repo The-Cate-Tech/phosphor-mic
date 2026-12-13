@@ -1,0 +1,206 @@
+# Decisions
+
+Every decision that shaped Phosphor Mic, why it was made, and what was turned
+down. Newest at the bottom. "Dennis" decided it; "recommended" means it was
+proposed during development and accepted. Each entry stays even if a later one
+reverses it; the later entry says so.
+
+---
+
+## Version 0.1.0 (2026-12-13)
+
+### D-01 · Why this app exists
+**Context.** On Rocky Linux there's no equivalent of NVIDIA Broadcast for a
+microphone: nothing that takes "I have pops and room echo" and fixes it.
+EasyEffects can, but it's a toolbox of a dozen plugin panels.
+**Decision (Dennis).** Build a problem-first tuner: one control per thing you can
+hear, a guide that says what software can't fix, and honest limits.
+**Why.** The gap is the *guidance*, not the DSP. Most of the improvement comes
+from mic technique; the app should push people toward that instead of hiding it.
+
+### D-02 · Its own PipeWire virtual mic, not a front-end for EasyEffects
+**Decision (Dennis, recommended).** The app publishes its own `Audio/Source`
+node, "Phosphor Mic", with its own processing.
+**Why.** Self-contained: no second program to install, which matters for an
+AppImage and a Flatpak. **Rejected:** driving EasyEffects (less DSP work, but
+every user would need EasyEffects installed and configured).
+
+### D-03 · License: GPL-3.0-or-later
+**Decision (Dennis, recommended).**
+**Why.** Matches Phosphor. Keeps every fork open. And it's *required* by a
+dependency: `hound` (the WAV writer) is Apache-2.0, which is compatible with
+GPL-3.0 but not with GPL-2.0-only. **Rejected:** GPL-2.0 (that conflict), MIT
+(would let closed forks exist, and couldn't absorb GPL code later).
+
+### D-04 · Copyright and trademarks
+**Decision (Dennis).** Copyright is held by **Dennis Walter Godowsky**
+personally, not by the LLC, the same as Phosphor. The full middle name is used
+because there are two living Dennis Godowskys in the US. "Phosphor",
+"Phosphor Mic", "Cate-Tech" and the icon are his trademarks; modified versions
+must rename (TRADEMARKS.md).
+**Why.** One clear owner makes licensing decisions and enforcement simple. GPL-3.0
+section 7(e) lets a licensor withhold trademark rights, so this doesn't restrict
+the code at all. Every source file carries an SPDX tag and the copyright line.
+
+### D-05 · Language and toolkit: Rust + GTK 4 + libadwaita
+**Decision (Dennis).** Recommended was Python + PySide6 (faster to build, easier
+to read); Dennis chose Rust + GTK4/libadwaita.
+**Consequences.** Native speed and memory safety on the real-time audio thread;
+fits GNOME and Flathub naturally. Needs Rust 1.92+ (the gtk4 0.11 and
+libadwaita 0.9 crates require it), GTK 4.12+ and libadwaita 1.5+, which rules
+out Debian 12 for native builds (it can still use the Flatpak).
+
+### D-06 · Name and app ID
+**Decision (Dennis).** Name: Phosphor Mic, under The-Cate-Tech on GitHub, next to
+Phosphor. App ID: `io.github.the_cate_tech.PhosphorMic`.
+**Why.** Flathub requires a reverse-DNS ID you can prove you control; the
+GitHub-based form needs no domain. The hyphen in "The-Cate-Tech" becomes an
+underscore because IDs can't contain hyphens in that position.
+
+### D-07 · Packaging: Flatpak, AppImage, and a native `make install`
+**Decision (Dennis).** Flatpak and AppImage both; AppImage attached to GitHub
+releases, Flatpak for Flathub later.
+* **Flatpak** runtime: GNOME 50 (GNOME 48 reached end of life in March 2026;
+  50 is current). Permissions are only what the app uses: Wayland/X11, GPU,
+  the PipeWire socket, and `~/Music/Phosphor Mic`. No home folder access.
+* **AppImage** is built on Ubuntu 24.04, so it needs glibc 2.39+: Rocky/RHEL 10,
+  Debian 13, Fedora 40+, Arch. Building on an older base would widen that but
+  GTK 4.12/libadwaita 1.5 aren't available on older bases.
+* **PipeWire is never bundled** in the AppImage. Its client library loads
+  plugins from the host's PipeWire and must match the running daemon; a bundled
+  copy breaks in subtle ways.
+
+### D-08 · CPU, not GPU
+**Decision (recommended, accepted).** All processing is classic DSP on one core.
+**Why.** Live audio runs in ~5 ms chunks. Moving those to a GPU and back costs
+more than the math, and nothing here needs a neural network. The GPU is kept
+for a future *offline* repair mode, where it actually pays off.
+
+### D-09 · "Room echo" is a downward expander, and says so
+**Decision (recommended, accepted).**
+**Why.** No open, real-time dereverberation model exists that's good enough to
+ship. An expander keyed to your recent speech level genuinely shortens the ring
+*between* words and quiets pauses. It can't touch reflections under the words,
+so the slider's subtitle says that rather than overpromising. Reverb in a
+recording can be cleaned later in DaVinci Resolve Studio (Dialogue Separator).
+
+### D-10 · How "Pops" works (changed three times during testing)
+1. *First version:* split the signal at 220 Hz (`high = x − lowpass(x)`) and duck
+   the low part. **Test failed:** a biquad low-pass shifts phase, so at 60 Hz
+   about 39% of the pop leaked into the "high" part and capped the cut at ~8 dB.
+   **Fix:** detect with a separate 500 Hz high-pass, and act by crossfading
+   toward a steep (24 dB/oct) 200 Hz high-passed copy, a "dynamic low-cut".
+2. *End-to-end test* on synthetic speech flagged word onsets as pops.
+   **Fix:** a burst must dominate for 4 ms before it counts.
+3. *Real plosives run into the vowel,* and the detector stops seeing the burst
+   once the vowel starts. **Fix:** hold the cut for 45 ms. A test now checks a
+   burst under a vowel is cut by more than 8 dB below 80 Hz, and another that a
+   deep voice with heavy proximity effect is never flagged.
+
+### D-11 · Audio format: mono, 48 kHz, 32-bit float
+**Why.** Voice is mono; 48 kHz is PipeWire's default and video's standard.
+PipeWire converts any mic to this, so the chain is written once and tested at
+one rate (the `--process` file mode runs at the file's own rate).
+
+### D-12 · Two streams, one clock, no feedback
+The mic capture stream and the "Phosphor Mic" output share a PipeWire
+**node group** (same driver, so no clock drift) and a **link group** (the
+session manager will never wire the output back into the input, so choosing
+Phosphor Mic as the system default can't make a loop). A ring buffer sits
+between them; the output side trims it to at most three cycles so latency
+can't creep up.
+
+### D-13 · "In use by an app" comes from the link list
+**Found in testing.** A PipeWire stream reports "running" even with nothing
+attached, so the first version always said "in use". It now watches the
+registry for links whose output is the Phosphor Mic node.
+
+### D-14 · Real-time safety
+The audio callback never allocates, never blocks (it only `try_lock`s, and
+outputs silence for that one cycle if the GUI is swapping microphones), and
+publishes meters through atomics. Bad samples (NaN/∞) are replaced with
+silence; a look-ahead limiter at −1 dBFS is always on.
+
+### D-15 · Recording keeps the raw take
+**Decision (recommended, accepted).** Record always writes `raw.wav` and
+`processed.wav` side by side (32-bit float) in `~/Music/Phosphor Mic/`.
+**Why.** Processing should never destroy your only copy; you can re-process the
+raw take later with `--process` or in Resolve.
+
+### D-16 · Default look: Phosphor Modern
+**Decision (Dennis).** Phosphor Mic opens in Phosphor's MODERN look, ported token
+for token from Phosphor's `_MODERN` theme so the apps match. It forces dark
+mode. *Menu → Use System Colors* switches to the desktop's libadwaita colors.
+**Detail.** libadwaita 1.6+ is themed with CSS variables, 1.5 with
+`@define-color`; the app picks the syntax for the installed version so neither
+logs warnings. Only 1.5 has been seen running so far.
+
+### D-17 · CRB is handled by a build script, never by the app
+**Request (Dennis):** let the program enable CRB and ship or fetch
+gtk4-devel, libadwaita-devel, pipewire-devel and clang.
+**Decision:** no to the app doing it; yes to a build helper that does it with
+consent.
+**Why.**
+* Those packages are **build-time only**. Nobody running Phosphor Mic needs them:
+  the Flatpak and AppImage carry GTK/libadwaita, and a native install needs only
+  the normal runtime libraries a desktop already has.
+* Enabling a repository is a root-level change to the system's software sources.
+  An audio app doing that is a security smell and would be rejected by Flathub.
+* Shipping the -devel packages would mean redistributing other people's
+  libraries (and their license obligations) for no benefit.
+**What exists instead.** `build-aux/setup-build-deps.sh` (`make deps`):
+detects the distro, lists what's missing, explains CRB and asks before enabling
+it (subscription-manager on real RHEL), asks before installing, only uses the
+distro's package manager, supports `--dry-run`. It does not install Rust; it
+prints rustup's official command, because piping a downloaded script into a
+shell should be the user's own choice. docs/BUILDING.md has the same steps by
+hand. Verified: on Rocky 10, libadwaita-devel 1.6.6 is in CRB.
+
+### D-18 · Licensing kept tight, mechanically
+* **Crates.** `build-aux/gen-third-party.sh` regenerates the crate tables in
+  THIRD-PARTY.md from Cargo.lock and **fails** if any crate's license isn't on
+  a reviewed allow-list. CI runs it and fails if THIRD-PARTY.md is stale. At
+  0.1.0: 74 crates compiled in, 33 build-time only, all compatible.
+* **MPL-2.0** (`option-ext`): compatible because the crate doesn't carry MPL's
+  "Incompatible With Secondary Licenses" notice; checked in its source.
+* **AppImage.** `collect-licenses.sh` traces every bundled `.so` to its distro
+  package and exact version, copies that package's license files into the
+  AppImage, and writes BUNDLED-LIBRARIES.txt. Release builds also download the
+  matching **source packages** and publish them on the same release page, so
+  the source is offered from the same place as the binary (LGPL-2.1 §4,
+  GPL-3.0 §6(d)). A written three-year offer is the fallback. Libraries are
+  linked dynamically and can be swapped by extracting the AppImage (LGPL-2.1 §6).
+* **Every package** (native, Flatpak, AppImage) installs LICENSE,
+  THIRD-PARTY.md and TRADEMARKS.md, and the About window has legal sections.
+
+### D-19 · Flatpak downloads crates at build time (for now)
+The manifest uses `--share=network` so `cargo` can fetch crates. Fine for local
+and GitHub builds; Flathub forbids it and needs a generated `cargo-sources.json`
+instead. Deferred until the Flathub submission.
+
+### D-20 · Input choice: the real mic over "System default"
+The UI recommends choosing the actual microphone. If Phosphor Mic were the
+system default *and* its own input followed the default, it would have nothing
+to listen to (D-12 prevents a loop, not silence).
+
+---
+
+## Not yet verified (0.1.0)
+
+* The AppImage build: auto mode blocked downloading and running linuxdeploy in
+  the development sandbox. First real run: `make appimage` on Rocky, or the
+  release workflow.
+* The Flatpak build: no Flatpak tooling in the sandbox.
+* Phosphor Modern on libadwaita 1.6+ (Rocky 10 ships 1.6.6).
+* `--sources` fetching of bundled source packages (needs deb-src on the builder).
+* Real voices and rooms: all DSP tests use synthetic audio.
+
+## What was verified (0.1.0)
+
+* 13 unit tests (DSP and coach); `cargo clippy -D warnings`; `cargo fmt`.
+* End-to-end against a real PipeWire 1.0.5 + WirePlumber: test speech played into
+  a virtual mic, captured from "Phosphor Mic": pops caught, output peaks at
+  −1.0 dBFS, "in use" flips correctly, raw+processed recording finalizes cleanly.
+* The GUI rendered under Xvfb in both looks.
+* Desktop file and AppStream metainfo pass their validators; all shell scripts
+  pass shellcheck; license collection tested on real Ubuntu library packages.

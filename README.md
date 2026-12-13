@@ -1,0 +1,147 @@
+# Phosphor Mic
+
+A problem-first microphone tuner for Linux. It creates a **"Phosphor Mic"**
+virtual microphone in PipeWire. Pick it in OBS, Discord, a browser or anything
+else, and your voice comes through cleaned up.
+
+Instead of a wall of plugins, you get one slider per thing you can hear:
+
+| Slider | What it does | What it can't do |
+|---|---|---|
+| **Pops** | Dynamic low-cut that engages only while a plosive burst dominates the low end, then holds ~45 ms into the vowel | Restore a consonant the pop buried. A pop filter or foam still wins. |
+| **Room echo** | Downward expander keyed to your recent speech level: shortens the ring *between* words and drops the noise floor in pauses | Remove reflections that overlap the words themselves |
+| **Harsh S** | De-esser: turns down everything above 4.5 kHz while a 7 kHz band dominates | Fix a harsh mic or a bad EQ |
+| **Level swings** | Soft-knee RMS leveler with automatic make-up gain | Rescue a signal that's buried in noise |
+| **Rumble cut** | 24 dB/oct high-pass, 40–160 Hz | |
+
+Plus input/output gain, a −1 dBFS look-ahead limiter that's always on, live
+meters, a per-stage "how much is this cutting right now" readout, an A/B
+switch, and a **coach** line that tells you plainly what software can't fix:
+interface clipping, being too far from the mic, aiming into it.
+
+It opens in **Phosphor Modern**, the same flat dark look as Phosphor's MODERN
+theme, so the Cate-Tech apps match. *Menu → Use System Colors* switches to your
+desktop's own light/dark colors instead.
+
+**Record** saves two takes side by side, `raw.wav` and `processed.wav` (32-bit
+float), to `~/Music/Phosphor Mic/`. Process later, keep the original.
+
+The whole chain adds about 1.5 ms of look-ahead plus one PipeWire quantum.
+It runs on one CPU core at a tiny fraction of its time: no GPU needed.
+
+## Honest limits
+
+Software can't make a bad source sound good. The order of impact is:
+
+1. Distance. 2–3 inches from a dynamic mic beats every slider here.
+2. Pop filter or foam, and speaking *across* the mic.
+3. Interface gain set so peaks land around −12 to −6 dBFS, never clipping.
+4. Then this app.
+
+## Install
+
+### Flatpak
+
+```bash
+flatpak install --user flathub org.gnome.Platform//50 org.gnome.Sdk//50 \
+    org.freedesktop.Sdk.Extension.rust-stable//25.08
+make flatpak            # builds and installs for your user
+flatpak run io.github.the_cate_tech.PhosphorMic
+```
+
+Or install a `phosphor-mic.flatpak` bundle from Releases:
+`flatpak install --user phosphor-mic.flatpak`.
+
+### AppImage
+
+Download `Phosphor-Mic-<version>-x86_64.AppImage` from Releases, then:
+
+```bash
+chmod +x Phosphor-Mic-*.AppImage
+./Phosphor-Mic-*.AppImage
+```
+
+The AppImage bundles GTK 4 and libadwaita but uses your system's PipeWire. It
+needs glibc 2.39+ (Rocky/RHEL 10, Debian 13, Fedora 40+, Arch).
+
+### Native build
+
+```bash
+make deps      # installs build dependencies; asks first (and about CRB on Rocky)
+make
+make install PREFIX=~/.local      # or: sudo make install
+```
+
+Full steps per distro, what CRB is, and fixes for common errors:
+[docs/BUILDING.md](docs/BUILDING.md). None of this is needed for the Flatpak or
+AppImage.
+
+## Use
+
+1. Open Phosphor Mic. Under **Input**, pick your actual mic (not "System default").
+2. Pick a **Starting point** that matches your mic.
+3. In your app (OBS: *Audio Input Capture*, browser, Discord), choose **Phosphor Mic** as the microphone.
+4. Talk, watch the meters and the coach line, and turn up only what you hear.
+   Flip **Processing** off and on to compare.
+
+Don't set Phosphor Mic as the *system default* input while its own Input is set
+to "System default": it would have nothing to listen to. (It can't feed back
+into itself; PipeWire won't link the two.)
+
+### Command line
+
+```bash
+phosphor-mic --process in.wav out.wav --preset sm7b   # offline, no PipeWire
+phosphor-mic --headless --input <node.name> --preset sm7b
+phosphor-mic --headless --record --seconds 60          # timed raw+processed take
+```
+
+`pw-cli ls Node | grep node.name` lists input node names. Presets: `sm7b`,
+`dynamic`, `condenser`, `shotgun`, `clean`.
+
+Settings live in `~/.config/phosphor-mic/settings.json`.
+
+## How it works
+
+```
+mic ──► capture stream ──► [gain → rumble → pops → room → de-ess → leveler → gain → limiter] ──► ring ──► "Phosphor Mic" (Audio/Source)
+                                       │
+                                       └─► raw + processed ──► recorder thread ──► WAV
+```
+
+* `src/dsp.rs`: the chain. No allocation, safe on PipeWire's real-time thread. Unit-tested on synthetic pops, tails, sibilance and level jumps.
+* `src/engine.rs`: two PipeWire streams in one node group (same clock), registry watching for mics and for apps linked to the output.
+* `src/ui.rs`: GTK 4 + libadwaita.
+* `src/coach.rs`: meter readings → one plain-language tip.
+* `src/theme.rs`: Phosphor Modern (ported from Phosphor's `_MODERN` tokens) and System looks.
+
+## Roadmap
+
+* **Calibration wizard**: 10 s of speech plus a clap → measured gain, pops and room decay → settings, plus what to fix physically.
+* **Noise removal** via DeepFilterNet's Rust core (libDF), CPU, optional.
+* **Offline repair** mode with heavier models (GPU via ONNX Runtime) for recordings.
+* Stereo/multichannel interfaces: choose which input channel is the mic.
+* Autostart on login, tray icon.
+* Flathub submission (needs vendored crates; see below).
+
+### Publishing to Flathub
+
+Flathub builds without network access. Generate `cargo-sources.json` with
+[flatpak-cargo-generator](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo),
+add it as a source, drop `--share=network`, and build with `cargo --offline`.
+
+## Notes and decisions
+
+Every design decision, with its reasons and what was rejected, is in
+[docs/DECISIONS.md](docs/DECISIONS.md), including what has and hasn't been
+verified for each version.
+
+## License
+
+Copyright (C) 2026 Dennis Walter Godowsky.
+
+Phosphor Mic is free software under the GNU General Public License, version 3
+or any later version ([LICENSE](LICENSE)). Third-party components and their
+licenses are listed in [THIRD-PARTY.md](THIRD-PARTY.md). The names "Phosphor",
+"Phosphor Mic" and "Cate-Tech" and the icon are trademarks; forks must rename
+([TRADEMARKS.md](TRADEMARKS.md)).
