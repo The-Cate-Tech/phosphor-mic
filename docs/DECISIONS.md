@@ -183,6 +183,21 @@ The UI recommends choosing the actual microphone. If Phosphor Mic were the
 system default *and* its own input followed the default, it would have nothing
 to listen to (D-12 prevents a loop, not silence).
 
+### D-21 · First CI run (three fixes)
+The first push ran CI and a manual Release build. All three jobs failed, each
+for a reason the sandbox couldn't show:
+* **Clippy** on GitHub's newer stable Rust has a lint the sandbox's 1.97 lacked
+  (constant-size `chunks_exact`). Fixed by using `as_chunks::<N>()`, which is
+  clearer anyway. CI stays on latest stable on purpose: new lints are cheap to
+  fix and catch real issues early.
+* **AppImage:** `collect-licenses.sh` exited silently when a bundled library
+  wasn't owned by any package (`set -e` + `pipefail` on `dpkg -S`). The lookup
+  now can't fail; unowned files are listed as UNTRACED with a warning, and
+  merged-/usr paths (`/usr/lib` vs `/lib`) are tried both ways.
+* **Flatpak:** the GNOME SDK has no libclang, which the `pipewire` crate's
+  bindgen needs at build time. Added the `org.freedesktop.Sdk.Extension.llvm20`
+  build extension. It's build-time only and not in the finished Flatpak.
+
 ---
 
 ## Not yet verified (0.1.0)

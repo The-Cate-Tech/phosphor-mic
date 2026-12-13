@@ -2,7 +2,8 @@
 #
 # Local build + install (needs flatpak-builder and the Flathub remote):
 #   flatpak install --user flathub org.gnome.Sdk//50 org.gnome.Platform//50 \
-#       org.freedesktop.Sdk.Extension.rust-stable//25.08
+#       org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+#       org.freedesktop.Sdk.Extension.llvm20//25.08
 #   flatpak-builder --user --install --force-clean flatpak-build \
 #       build-aux/flatpak/io.github.the_cate_tech.PhosphorMic.yml
 #   flatpak run io.github.the_cate_tech.PhosphorMic
@@ -22,6 +23,9 @@ runtime-version: "50"
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang for bindgen (the pipewire crate generates its bindings at build
+  # time); the GNOME SDK doesn't ship libclang. Build-time only.
+  - org.freedesktop.Sdk.Extension.llvm20
 command: phosphor-mic
 
 finish-args:
@@ -35,8 +39,10 @@ finish-args:
   - --filesystem=xdg-music/Phosphor Mic:create
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
   env:
+    LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
     CARGO_HOME: /run/build/phosphor-mic/cargo
     CARGO_TERM_COLOR: never
 

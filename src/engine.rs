@@ -275,8 +275,9 @@ fn pw_main(
                 }
                 let got = d.cons.pop_slice(&mut d.scratch[..n]);
                 d.scratch[got..n].fill(0.0);
-                for (dst, s) in bytes.chunks_exact_mut(4).zip(&d.scratch[..n]) {
-                    dst.copy_from_slice(&s.to_le_bytes());
+                let (frames, _) = bytes.as_chunks_mut::<4>();
+                for (dst, s) in frames.iter_mut().zip(&d.scratch[..n]) {
+                    *dst = s.to_le_bytes();
                 }
                 n
             } else {
@@ -366,8 +367,9 @@ fn pw_main(
                         return;
                     };
                     let pl = &mut *guard;
-                    for (dst, src) in pl.raw[..n].iter_mut().zip(bytes.chunks_exact(4)) {
-                        *dst = f32::from_le_bytes([src[0], src[1], src[2], src[3]]);
+                    let (frames, _) = bytes.as_chunks::<4>();
+                    for (dst, src) in pl.raw[..n].iter_mut().zip(frames) {
+                        *dst = f32::from_le_bytes(*src);
                     }
                     pl.work[..n].copy_from_slice(&pl.raw[..n]);
                     pl.dsp.set_params(d.shared.params.load());

@@ -28,10 +28,12 @@ else echo "Need dpkg or rpm to trace bundled libraries." >&2; exit 1; fi
 
 owner() { # path-on-host -> package name
     local f="$1"
+    # Never fails: an unowned file just yields "" and is reported as UNTRACED.
+    # (0.1.0's first CI run died silently here under set -e + pipefail.)
     if [[ $MODE == deb ]]; then
-        dpkg -S "$f" 2>/dev/null | head -1 | cut -d: -f1
+        { dpkg -S "$f" 2>/dev/null || true; } | head -1 | cut -d: -f1
     else
-        rpm -qf --qf '%{NAME}\n' "$f" 2>/dev/null | head -1
+        { rpm -qf --qf '%{NAME}\n' "$f" 2>/dev/null || true; } | head -1
     fi
 }
 version() {
@@ -79,8 +81,14 @@ while IFS= read -r -d '' so; do
         if [[ -n "$cand" ]]; then host="$cand"; break; fi
     done
     pkg=""
-    [[ -n "$host" ]] && pkg="$(owner "$(readlink -f "$host")")"
-    [[ -z "$pkg" && -n "$host" ]] && pkg="$(owner "$host")"
+    if [[ -n "$host" ]]; then
+        real="$(readlink -f "$host")"
+        pkg="$(owner "$real")"
+        [[ -z "$pkg" ]] && pkg="$(owner "$host")"
+        # Merged-/usr systems: dpkg may have the file recorded under /lib.
+        [[ -z "$pkg" && "$real" == /usr/* ]] && pkg="$(owner "${real#/usr}")"
+        [[ -z "$pkg" && "$host" == /usr/* ]] && pkg="$(owner "${host#/usr}")"
+    fi
     if [[ -z "$pkg" ]]; then
         printf '%-40s %-28s %s\n' "$name" "UNTRACED" "-" >> "$LIST"
         UNTRACED=1

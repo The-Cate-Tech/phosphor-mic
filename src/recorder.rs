@@ -81,7 +81,7 @@ pub fn run(mut cons: HeapCons<f32>, shared: Arc<Shared>, rate: u32) {
             }
             if let Some(t) = take.as_mut() {
                 let mut failed = None;
-                for pair in buf[..n].chunks_exact(2) {
+                for pair in buf[..n].as_chunks::<2>().0 {
                     if let Err(e) = t.raw.write_sample(pair[0]) {
                         failed = Some(e);
                         break;

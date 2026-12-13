@@ -44,7 +44,8 @@ Software can't make a bad source sound good. The order of impact is:
 
 ```bash
 flatpak install --user flathub org.gnome.Platform//50 org.gnome.Sdk//50 \
-    org.freedesktop.Sdk.Extension.rust-stable//25.08
+    org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+    org.freedesktop.Sdk.Extension.llvm20//25.08
 make flatpak            # builds and installs for your user
 flatpak run io.github.the_cate_tech.PhosphorMic
 ```
