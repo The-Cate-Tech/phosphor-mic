@@ -182,10 +182,10 @@ isn't on the reviewed allow-list.
 
 ## 4. Artwork and colors
 
-* The app icon (`data/icons/.../io.github.the_cate_tech.PhosphorMic.svg`) was
-  drawn for this project and is covered by the project's GPL-3.0-or-later
-  license; the Phosphor name and mark it shows are covered by
-  [TRADEMARKS.md](TRADEMARKS.md).
+* The app icon (`data/icons/.../io.github.the_cate_tech.PhosphorMic.svg`) is
+  Phosphor's logo (The-Cate-Tech/phosphor, `data/phosphor.svg`, same copyright
+  holder) with "Pm" on its screen. The file is GPL-3.0-or-later like the rest
+  of the code; the logo itself is a trademark ([TRADEMARKS.md](TRADEMARKS.md)).
 * The *Phosphor Modern* color tokens come from Phosphor's own MODERN theme,
   which has the same copyright holder and license.
 * The GPL-3.0 text in `LICENSE` is the Free Software Foundation's, unmodified.

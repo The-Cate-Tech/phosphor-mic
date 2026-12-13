@@ -212,16 +212,36 @@ time**. Two jobs still failed:
   fresh instead of updating it. (A `gnome-51` image exists too; staying on 50
   until there's a reason to move, since Rocky 10's GNOME is older still.)
 
+### D-23 · The icon is Phosphor's, with "Pm"
+**Decision (Dennis).** Use the traditional Phosphor logo, with "Pm" in the
+screen instead of "P".
+**How.** Taken from `data/phosphor.svg` in The-Cate-Tech/phosphor: same bezel,
+tube, scanlines, sheen and amber power light, and the same five-layer stroke
+glow for the letters. The P is drawn at 80% of Phosphor's stroke width and a
+lowercase m at 68%, so both fit the tube and stay readable at 48 px. It stays
+plain SVG (no filters, no patterns), like Phosphor's, so every desktop draws it
+the same. It replaces the earlier CRT-microphone icon drawn for 0.1.0, which
+was never released.
+
+### D-24 · AppImage tested end to end
+The AppImage that GitHub built (run 49164904383) was downloaded to the
+workstation, then extracted and run in the development sandbox (Ubuntu 24.04,
+PipeWire 1.0.5 + WirePlumber, test speech played into a virtual mic):
+`--version`, `--process`, and headless mode with recording all worked; the
+"Phosphor Mic" node linked to a recorder, the pop was cut 21 dB, output peaked
+at −1.0 dBFS, "in use" showed, and raw + processed takes were saved. Inside the
+AppImage: BUNDLED-LIBRARIES.txt traces every bundled library to a package (0
+untraced), PipeWire is not bundled, and the release carries 77 source packages.
+(A first try showed no audio; that was the sandbox's own WirePlumber and
+session bus having stopped, not the AppImage. Restarted, the same file passed.)
+
 ---
 
 ## Not yet verified (0.1.0)
 
-* The AppImage build: auto mode blocked downloading and running linuxdeploy in
-  the development sandbox. First real run: `make appimage` on Rocky, or the
-  release workflow.
-* The Flatpak build: no Flatpak tooling in the sandbox.
+* The AppImage on Rocky 10 itself (built and run on Ubuntu 24.04 so far; D-24).
+* The Flatpak running: it builds on GitHub (D-22) but hasn't been installed.
 * Phosphor Modern on libadwaita 1.6+ (Rocky 10 ships 1.6.6).
-* `--sources` fetching of bundled source packages (needs deb-src on the builder).
 * Real voices and rooms: all DSP tests use synthetic audio.
 
 ## What was verified (0.1.0)

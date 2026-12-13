@@ -1,6 +1,7 @@
 # Trademarks
 
-"Phosphor", "Phosphor Mic", "Cate-Tech" and the Phosphor Mic icon are
+"Phosphor", "Phosphor Mic", "Cate-Tech", the Phosphor logo and the Phosphor Mic
+icon (the Phosphor logo showing "Pm") are
 trademarks of Dennis Walter Godowsky.
 
 The GPL-3.0-or-later license gives you the code: you may use, study, change and
