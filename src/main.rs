@@ -12,6 +12,7 @@
 mod coach;
 mod dsp;
 mod engine;
+mod integrate;
 mod params;
 mod recorder;
 mod settings;

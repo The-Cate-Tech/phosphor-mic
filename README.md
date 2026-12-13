@@ -23,8 +23,22 @@ It opens in **Phosphor Modern**, the same flat dark look as Phosphor's MODERN
 theme, so the Cate-Tech apps match. *Menu → Use System Colors* switches to your
 desktop's own light/dark colors instead.
 
-**Record** saves two takes side by side, `raw.wav` and `processed.wav` (32-bit
-float), to `~/Music/Phosphor Mic/`. Process later, keep the original.
+**Record / Pause / Stop** sit at the top left, with the take's running time.
+Pause leaves the paused stretch out of the same take. Every take is saved as
+two files side by side, `raw.wav` and `processed.wav` (32-bit float), in
+`~/Music/Phosphor Mic/`. Process later, keep the original.
+
+The **save** button (top right) has *Save Processed Take As…*, *Save Raw Take
+As…* and *Save Settings as Preset…*. Your presets appear under *Starting
+point*, marked "(yours)".
+
+| Shortcut | Does |
+|---|---|
+| Ctrl+R | Record |
+| Ctrl+P | Pause / resume |
+| Ctrl+. | Stop |
+| Ctrl+S | Save processed take as… |
+| Ctrl+Q | Quit |
 
 The whole chain adds about 1.5 ms of look-ahead plus one PipeWire quantum.
 It runs on one CPU core at a tiny fraction of its time: no GPU needed.
@@ -64,6 +78,12 @@ chmod +x Phosphor-Mic-*.AppImage
 
 The AppImage bundles GTK 4 and libadwaita but uses your system's PipeWire. It
 needs glibc 2.39+ (Rocky/RHEL 10, Debian 13, Fedora 40+, Arch).
+
+An AppImage doesn't add itself to your app menu or dash. The first time you
+open it, Phosphor Mic offers to do that (a launcher and icon in
+`~/.local/share`, nothing else). Put the AppImage where it will live first,
+e.g. `~/Applications`; if you move it later, just open it once from the new
+place and the launcher follows. *Menu → Remove from Applications Menu* undoes it.
 
 ### Native build
 

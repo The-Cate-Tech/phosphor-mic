@@ -33,6 +33,13 @@ pub const OUTPUT_NODE_NAME: &str = "phosphor_mic";
 const OUTPUT_DESCRIPTION: &str = "Phosphor Mic";
 const MAX_BLOCK: usize = 8192;
 
+/// The two files of one finished take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakePaths {
+    pub raw: PathBuf,
+    pub processed: PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
     pub id: u32,
@@ -61,7 +68,12 @@ pub struct Shared {
     /// True while at least one app is pulling from the Phosphor Mic node.
     pub output_in_use: AtomicBool,
     pub recording: AtomicBool,
-    pub last_take: Mutex<Option<PathBuf>>,
+    /// While set, a recording keeps its files open but writes nothing, so
+    /// the paused stretch is simply left out of the take.
+    pub paused: AtomicBool,
+    /// Frames written to the current take (for the timer).
+    pub take_frames: AtomicU64,
+    pub last_take: Mutex<Option<TakePaths>>,
     /// One-shot message for the GUI (errors, notices).
     pub message: Mutex<Option<String>>,
     pub shutdown: AtomicBool,
@@ -96,6 +108,8 @@ impl Engine {
             input_state: Mutex::new(InputState::Connecting),
             output_in_use: AtomicBool::new(false),
             recording: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            take_frames: AtomicU64::new(0),
             last_take: Mutex::new(None),
             message: Mutex::new(None),
             shutdown: AtomicBool::new(false),
@@ -376,7 +390,9 @@ fn pw_main(
                     let stats = pl.dsp.process(&mut pl.work[..n]);
                     d.shared.meters.publish(&stats);
                     let _ = pl.out_prod.push_slice(&pl.work[..n]);
-                    if d.shared.recording.load(Ordering::Relaxed) {
+                    if d.shared.recording.load(Ordering::Relaxed)
+                        && !d.shared.paused.load(Ordering::Relaxed)
+                    {
                         for i in 0..n {
                             pl.pairs[2 * i] = pl.raw[i];
                             pl.pairs[2 * i + 1] = pl.work[i];

@@ -235,6 +235,43 @@ untraced), PipeWire is not bundled, and the release carries 77 source packages.
 (A first try showed no audio; that was the sandbox's own WirePlumber and
 session bus having stopped, not the AppImage. Restarted, the same file passed.)
 
+### D-25 · Record, Pause, Stop and a Save menu in the header
+**Request (Dennis):** stop and pause buttons at the top, and a save icon.
+**Decisions (Dennis):** the save icon does both jobs, and Pause continues the
+same take.
+* **Transport** at the top left: Record, Pause, Stop as one linked group, plus a
+  running time ("● REC 00:12", "PAUSED 00:12"). The time counts what was
+  actually written, so it matches the file. Shortcuts Ctrl+R / Ctrl+P / Ctrl+.
+* **Pause** keeps both files open and writes nothing while paused, like a tape
+  deck: one take, with the pause simply missing. The virtual mic keeps working
+  for your apps during a pause; only recording stops. (Rejected: muting the
+  virtual mic too, because a recording control shouldn't silence a live call.)
+* **Save** (top right) opens a menu: *Save Processed Take As…*, *Save Raw Take
+  As…*, *Save Settings as Preset…*. Saving a take copies it, so the original
+  pair stays in ~/Music/Phosphor Mic. Raw and processed are separate entries
+  because the Flatpak's file portal grants access to exactly the one file you
+  pick; writing a second file next to it would fail there.
+* **Presets** are stored in settings.json, listed after the built-ins as
+  "Name (yours)". Same name replaces; *Menu → Delete This Preset…* asks first.
+  The dialog opens with the name field focused and Save greyed out until
+  there's a name (found in testing: typing went nowhere at first).
+
+### D-26 · The AppImage adds itself to the app menu (when asked)
+**Problem (Dennis):** after running the AppImage, there was no Phosphor Mic
+in the dash. That's how AppImages work: a single file never registers itself
+with the desktop.
+**Decision.** When it runs as an AppImage (the `APPIMAGE` variable is set),
+Phosphor Mic offers once, in a notice with an *Add* button, to add itself. That
+writes a launcher and the icon into `~/.local/share` only: no root, nothing
+system-wide. The launcher carries a marker line with the AppImage's path, so
+the app only ever removes or rewrites a launcher it made itself, follows the
+AppImage if it's moved (updated next time it's opened from the new place), and
+*Menu → Remove from Applications Menu* cleanly undoes it. Native installs and
+the Flatpak already integrate, so none of this appears for them.
+**Rejected:** doing it silently on first run (changes the user's menu without
+asking), and requiring AppImageLauncher/Gear Lever (an extra install for a
+two-file job).
+
 ---
 
 ## Not yet verified (0.1.0)
@@ -243,6 +280,9 @@ session bus having stopped, not the AppImage. Restarted, the same file passed.)
 * The Flatpak running: it builds on GitHub (D-22) but hasn't been installed.
 * Phosphor Modern on libadwaita 1.6+ (Rocky 10 ships 1.6.6).
 * Real voices and rooms: all DSP tests use synthetic audio.
+* The menu launcher on KDE Plasma and GNOME themselves (the file it writes
+  passes desktop-file-validate; tested under a bare X server).
+* Save As through the Flatpak's file portal (tested with GTK's own dialog).
 
 ## What was verified (0.1.0)
 
@@ -251,5 +291,9 @@ session bus having stopped, not the AppImage. Restarted, the same file passed.)
   a virtual mic, captured from "Phosphor Mic": pops caught, output peaks at
   −1.0 dBFS, "in use" flips correctly, raw+processed recording finalizes cleanly.
 * The GUI rendered under Xvfb in both looks.
+* Driven by keyboard under Xvfb: record 2.5 s, pause 2 s, resume 1.5 s, stop
+  gave a 4.1 s take (pause left out); Save Processed Take As wrote a byte-for-
+  byte copy; a preset saved, appeared as "(yours)" and was selected; *Add*
+  wrote a launcher and icon that pass desktop-file-validate.
 * Desktop file and AppStream metainfo pass their validators; all shell scripts
   pass shellcheck; license collection tested on real Ubuntu library packages.

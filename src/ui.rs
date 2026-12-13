@@ -5,10 +5,11 @@
 
 use crate::coach::{Coach, Level};
 use crate::dsp::lin_to_db;
-use crate::engine::{Engine, InputState};
+use crate::engine::{Engine, InputState, TakePaths};
+use crate::integrate;
 use crate::params::{Params, Preset};
 use crate::recorder::recordings_dir;
-use crate::settings::Settings;
+use crate::settings::{Settings, UserPreset};
 use crate::theme::{Look, Themer};
 use crate::{APP_ID, VERSION};
 use adw::prelude::*;
@@ -71,6 +72,39 @@ impl Knob {
             }
         }
     }
+}
+
+/// One row of the "Starting point" list: a built-in or a user preset.
+#[derive(Clone)]
+enum PresetEntry {
+    Builtin(Preset),
+    User(UserPreset),
+}
+
+impl PresetEntry {
+    fn id(&self) -> String {
+        match self {
+            PresetEntry::Builtin(p) => p.id().into(),
+            PresetEntry::User(u) => format!("user:{}", u.name),
+        }
+    }
+    fn label(&self) -> String {
+        match self {
+            PresetEntry::Builtin(p) => p.label().into(),
+            PresetEntry::User(u) => format!("{} (yours)", u.name),
+        }
+    }
+    fn params(&self) -> Params {
+        match self {
+            PresetEntry::Builtin(p) => p.params(),
+            PresetEntry::User(u) => u.params,
+        }
+    }
+}
+
+fn fmt_time(frames: u64) -> String {
+    let s = frames / crate::engine::RATE as u64;
+    format!("{:02}:{:02}", s / 60, s % 60)
 }
 
 struct KnobWidgets {
@@ -151,6 +185,8 @@ struct Ui {
     input_names: RefCell<Vec<Option<String>>>,
     devices_gen: Cell<u64>,
     preset_row: adw::ComboRow,
+    preset_model: gtk::StringList,
+    preset_entries: RefCell<Vec<PresetEntry>>,
     processing_row: adw::SwitchRow,
     status_row: adw::ActionRow,
     coach_row: adw::ActionRow,
@@ -158,7 +194,11 @@ struct Ui {
     coach: RefCell<Coach>,
     in_meter: Meter,
     out_meter: Meter,
-    record_btn: gtk::ToggleButton,
+    record_btn: gtk::Button,
+    pause_btn: gtk::ToggleButton,
+    rec_label: gtk::Label,
+    last_take: RefCell<Option<TakePaths>>,
+    app: adw::Application,
 }
 
 pub fn run() -> ExitCode {
@@ -231,22 +271,72 @@ fn build(app: &adw::Application) {
 
     // ---------------------------------------------------------- header --
     let header = adw::HeaderBar::new();
-    let record_btn = gtk::ToggleButton::builder()
+    // Transport: record, pause, stop, and the take's running time.
+    let record_btn = gtk::Button::builder()
         .icon_name("media-record-symbolic")
-        .tooltip_text("Record raw + processed takes to your Music folder")
+        .tooltip_text("Record raw + processed takes to your Music folder (Ctrl+R)")
+        .action_name("app.record")
         .build();
-    header.pack_start(&record_btn);
+    let pause_btn = gtk::ToggleButton::builder()
+        .icon_name("media-playback-pause-symbolic")
+        .tooltip_text("Pause recording; the same take continues (Ctrl+P)")
+        .sensitive(false)
+        .build();
+    let stop_btn = gtk::Button::builder()
+        .icon_name("media-playback-stop-symbolic")
+        .tooltip_text("Stop and save the take (Ctrl+.)")
+        .action_name("app.stop")
+        .build();
+    let transport = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    transport.add_css_class("linked");
+    transport.append(&record_btn);
+    transport.append(&pause_btn);
+    transport.append(&stop_btn);
+    header.pack_start(&transport);
+    let rec_label = gtk::Label::new(None);
+    rec_label.add_css_class("phosphor-readout");
+    header.pack_start(&rec_label);
 
     let menu = gio::Menu::new();
-    menu.append(Some("Open Recordings Folder"), Some("app.open-folder"));
-    menu.append(Some("Reset to Preset"), Some("app.reset"));
-    menu.append(Some("Use System Colors"), Some("app.system-colors"));
-    menu.append(Some("About Phosphor Mic"), Some("app.about"));
+    let m1 = gio::Menu::new();
+    m1.append(Some("Open Recordings Folder"), Some("app.open-folder"));
+    m1.append(Some("Reset to Preset"), Some("app.reset"));
+    m1.append(Some("Delete This Preset…"), Some("app.delete-preset"));
+    menu.append_section(None, &m1);
+    let m2 = gio::Menu::new();
+    m2.append(Some("Use System Colors"), Some("app.system-colors"));
+    if integrate::appimage_path().is_some() {
+        m2.append(Some("Add to Applications Menu"), Some("app.integrate"));
+        m2.append(
+            Some("Remove from Applications Menu"),
+            Some("app.unintegrate"),
+        );
+    }
+    menu.append_section(None, &m2);
+    let m3 = gio::Menu::new();
+    m3.append(Some("About Phosphor Mic"), Some("app.about"));
+    menu.append_section(None, &m3);
     let menu_btn = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .menu_model(&menu)
+        .tooltip_text("Menu")
         .build();
     header.pack_end(&menu_btn);
+
+    let save_menu = gio::Menu::new();
+    let s1 = gio::Menu::new();
+    s1.append(Some("Save Processed Take As…"), Some("app.save-processed"));
+    s1.append(Some("Save Raw Take As…"), Some("app.save-raw"));
+    save_menu.append_section(Some("Last take"), &s1);
+    let s2 = gio::Menu::new();
+    s2.append(Some("Save Settings as Preset…"), Some("app.save-preset"));
+    save_menu.append_section(Some("Settings"), &s2);
+    let save_btn = gtk::MenuButton::builder()
+        .icon_name("document-save-symbolic")
+        .menu_model(&save_menu)
+        .tooltip_text("Save a take or your settings")
+        .build();
+    header.pack_end(&save_btn);
 
     let banner = adw::Banner::new("");
     banner.set_revealed(false);
@@ -259,8 +349,7 @@ fn build(app: &adw::Application) {
         .subtitle("Pick your actual mic, not the system default, for reliability")
         .model(&input_model)
         .build();
-    let preset_model =
-        gtk::StringList::new(&Preset::ALL.iter().map(|p| p.label()).collect::<Vec<_>>());
+    let preset_model = gtk::StringList::new(&[]);
     let preset_row = adw::ComboRow::builder()
         .title("Starting point")
         .subtitle("Loads sensible settings for your mic type")
@@ -442,6 +531,8 @@ fn build(app: &adw::Application) {
         input_names: RefCell::new(vec![None]),
         devices_gen: Cell::new(u64::MAX),
         preset_row,
+        preset_model,
+        preset_entries: RefCell::new(Vec::new()),
         processing_row,
         status_row,
         coach_row,
@@ -450,10 +541,17 @@ fn build(app: &adw::Application) {
         in_meter,
         out_meter,
         record_btn,
+        pause_btn,
+        rec_label,
+        last_take: RefCell::new(None),
+        app: app.clone(),
     });
 
+    ui.rebuild_presets();
     ui.load_widgets_from_settings();
     ui.connect_signals(app);
+    ui.update_actions(false);
+    ui.check_integration();
 
     let poll = ui.clone();
     glib::timeout_add_local(Duration::from_millis(POLL_MS), move || {
@@ -484,7 +582,12 @@ impl Ui {
             k.scale.set_value(v);
             k.value.set_text(&k.knob.readout(v));
         }
-        if let Some(i) = Preset::ALL.iter().position(|p| p.id() == st.preset) {
+        if let Some(i) = self
+            .preset_entries
+            .borrow()
+            .iter()
+            .position(|e| e.id() == st.preset)
+        {
             self.preset_row.set_selected(i as u32);
         }
         self.processing_row.set_active(!st.params.bypass);
@@ -518,7 +621,12 @@ impl Ui {
             if ui.updating.get() {
                 return;
             }
-            let Some(preset) = Preset::ALL.get(row.selected() as usize).copied() else {
+            let Some(entry) = ui
+                .preset_entries
+                .borrow()
+                .get(row.selected() as usize)
+                .cloned()
+            else {
                 return;
             };
             {
@@ -526,12 +634,13 @@ impl Ui {
                 let bypass = st.params.bypass;
                 st.params = Params {
                     bypass,
-                    ..preset.params()
+                    ..entry.params()
                 };
-                st.preset = preset.id().into();
+                st.preset = entry.id();
             }
             ui.load_widgets_from_settings();
             ui.params_changed();
+            ui.update_actions(false);
         });
 
         let ui = self.clone();
@@ -560,19 +669,12 @@ impl Ui {
         });
 
         let ui = self.clone();
-        self.record_btn.connect_toggled(move |b| {
-            if b.is_active() {
-                b.add_css_class("destructive-action");
-                b.set_tooltip_text(Some("Stop recording"));
-            } else {
-                b.remove_css_class("destructive-action");
-                b.set_tooltip_text(Some("Record raw + processed takes to your Music folder"));
-            }
+        self.pause_btn.connect_toggled(move |b| {
             if ui.updating.get() {
                 return;
             }
             let on = b.is_active();
-            ui.engine(|e| e.shared.recording.store(on, Ordering::Relaxed));
+            ui.engine(|e| e.shared.paused.store(on, Ordering::Relaxed));
         });
 
         // ---- app actions ----
@@ -584,9 +686,11 @@ impl Ui {
         let reset = gio::SimpleAction::new("reset", None);
         let ui = self.clone();
         reset.connect_activate(move |_, _| {
-            let id = ui.settings.borrow().preset.clone();
-            let preset = Preset::from_id(&id).unwrap_or(Preset::DynamicMic);
-            ui.settings.borrow_mut().params = preset.params();
+            let params = ui
+                .current_entry()
+                .map(|e| e.params())
+                .unwrap_or_else(|| Preset::DynamicMic.params());
+            ui.settings.borrow_mut().params = params;
             ui.load_widgets_from_settings();
             ui.params_changed();
             ui.toasts.add_toast(adw::Toast::new("Reset to preset"));
@@ -610,6 +714,64 @@ impl Ui {
             ui.dirty.set(true);
         });
         app.add_action(&sys_colors);
+
+        // ---- recording ----
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("record", None);
+        a.connect_activate(move |_, _| ui.set_recording(true));
+        app.add_action(&a);
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("stop", None);
+        a.connect_activate(move |_, _| ui.set_recording(false));
+        app.add_action(&a);
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("pause", None);
+        a.connect_activate(move |_, _| {
+            if ui.pause_btn.is_sensitive() {
+                ui.pause_btn.set_active(!ui.pause_btn.is_active());
+            }
+        });
+        app.add_action(&a);
+        app.set_accels_for_action("app.record", &["<Control>r"]);
+        app.set_accels_for_action("app.pause", &["<Control>p"]);
+        app.set_accels_for_action("app.stop", &["<Control>period"]);
+
+        // ---- saving ----
+        for (name, raw) in [("save-processed", false), ("save-raw", true)] {
+            let ui = self.clone();
+            let a = gio::SimpleAction::new(name, None);
+            a.connect_activate(move |_, _| ui.save_take(raw));
+            app.add_action(&a);
+        }
+        app.set_accels_for_action("app.save-processed", &["<Control>s"]);
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("save-preset", None);
+        a.connect_activate(move |_, _| ui.save_preset_dialog());
+        app.add_action(&a);
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("delete-preset", None);
+        a.connect_activate(move |_, _| ui.delete_preset_dialog());
+        app.add_action(&a);
+
+        // ---- AppImage desktop integration ----
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("integrate", None);
+        a.connect_activate(move |_, _| ui.do_integrate());
+        app.add_action(&a);
+        let ui = self.clone();
+        let a = gio::SimpleAction::new("unintegrate", None);
+        a.connect_activate(move |_, _| {
+            match integrate::unintegrate() {
+                Ok(()) => ui
+                    .toasts
+                    .add_toast(adw::Toast::new("Removed from your applications menu")),
+                Err(e) => ui
+                    .toasts
+                    .add_toast(adw::Toast::new(&format!("Couldn't remove it: {e}"))),
+            }
+            ui.update_actions(false);
+        });
+        app.add_action(&a);
 
         let about = gio::SimpleAction::new("about", None);
         let ui = self.clone();
@@ -733,13 +895,15 @@ impl Ui {
     }
 
     fn tick(&self) {
-        let Some((m, state, in_use, recording, msg, take)) = self.engine(|e| {
+        let Some((m, state, in_use, recording, paused, frames, msg, take)) = self.engine(|e| {
             let s = &e.shared;
             (
                 s.meters.take(),
                 *s.input_state.lock().unwrap(),
                 s.output_in_use.load(Ordering::Relaxed),
                 s.recording.load(Ordering::Relaxed),
+                s.paused.load(Ordering::Relaxed),
+                s.take_frames.load(Ordering::Relaxed),
                 s.message.lock().unwrap().take(),
                 s.last_take.lock().unwrap().take(),
             )
@@ -822,16 +986,15 @@ impl Ui {
         if let Some(msg) = msg {
             self.toasts.add_toast(adw::Toast::new(&msg));
         }
-        if self.record_btn.is_active() != recording {
-            self.updating.set(true);
-            self.record_btn.set_active(recording);
-            self.updating.set(false);
-        }
-        if let Some(path) = take {
-            let name = path
+        self.show_recording(recording, paused, frames);
+        if let Some(paths) = take {
+            let name = paths
+                .raw
                 .file_name()
                 .map(|n| n.to_string_lossy().replace(" raw.wav", ""))
                 .unwrap_or_default();
+            *self.last_take.borrow_mut() = Some(paths);
+            self.update_actions(false);
             let t = adw::Toast::builder()
                 .title(format!("Saved take {name} (raw + processed)"))
                 .button_label("Show")
@@ -843,5 +1006,310 @@ impl Ui {
             });
             self.toasts.add_toast(t);
         }
+    }
+
+    // ------------------------------------------------------- recording --
+
+    fn set_recording(&self, on: bool) {
+        self.engine(|e| {
+            if on {
+                e.shared.paused.store(false, Ordering::Relaxed);
+            }
+            e.shared.recording.store(on, Ordering::Relaxed);
+        });
+    }
+
+    fn show_recording(&self, recording: bool, paused: bool, frames: u64) {
+        self.updating.set(true);
+        if self.pause_btn.is_active() != paused {
+            self.pause_btn.set_active(paused);
+        }
+        self.updating.set(false);
+        self.pause_btn.set_sensitive(recording);
+        if recording {
+            self.record_btn.add_css_class("destructive-action");
+        } else {
+            self.record_btn.remove_css_class("destructive-action");
+        }
+        let text = if !recording {
+            String::new()
+        } else if paused {
+            format!("PAUSED {}", fmt_time(frames))
+        } else {
+            format!("● REC {}", fmt_time(frames))
+        };
+        if self.rec_label.text() != text {
+            self.rec_label.set_text(&text);
+        }
+        let was = self
+            .app
+            .lookup_action("stop")
+            .and_downcast::<gio::SimpleAction>()
+            .is_some_and(|a| a.is_enabled());
+        if was != recording {
+            self.update_actions(recording);
+        }
+    }
+
+    /// Enable/disable actions to match the current state.
+    fn update_actions(&self, recording: bool) {
+        let set = |name: &str, on: bool| {
+            if let Some(a) = self
+                .app
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
+                a.set_enabled(on);
+            }
+        };
+        let have_take = self.last_take.borrow().is_some();
+        set("record", !recording);
+        set("stop", recording);
+        set("pause", recording);
+        set("save-processed", have_take && !recording);
+        set("save-raw", have_take && !recording);
+        set(
+            "delete-preset",
+            matches!(self.current_entry(), Some(PresetEntry::User(_))),
+        );
+        let appimage = integrate::appimage_path();
+        let ours = integrate::integrated_path();
+        set("integrate", appimage.is_some() && ours != appimage);
+        set("unintegrate", ours.is_some());
+    }
+
+    fn save_take(&self, raw: bool) {
+        let Some(paths) = self.last_take.borrow().clone() else {
+            return;
+        };
+        let src = if raw { paths.raw } else { paths.processed };
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "take.wav".into());
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("WAV audio"));
+        filter.add_suffix("wav");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder()
+            .title(if raw {
+                "Save Raw Take As"
+            } else {
+                "Save Processed Take As"
+            })
+            .initial_name(name)
+            .filters(&filters)
+            .modal(true)
+            .build();
+        // Start in the recordings folder rather than wherever GTK last was.
+        if let Some(dir) = src.parent() {
+            dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
+        }
+        let toasts = self.toasts.clone();
+        dialog.save(Some(&self.window), gio::Cancellable::NONE, move |res| {
+            let dest = match res {
+                Ok(d) => d,
+                Err(e) if e.matches(gtk::DialogError::Dismissed) => return,
+                Err(e) => {
+                    toasts.add_toast(adw::Toast::new(&format!(
+                        "Couldn't open the save dialog: {e}"
+                    )));
+                    return;
+                }
+            };
+            let r = gio::File::for_path(&src).copy(
+                &dest,
+                gio::FileCopyFlags::OVERWRITE,
+                gio::Cancellable::NONE,
+                None,
+            );
+            let msg = match r {
+                Ok(()) => format!(
+                    "Saved {}",
+                    dest.basename()
+                        .map(|b| b.display().to_string())
+                        .unwrap_or_default()
+                ),
+                Err(e) => format!("Couldn't save: {e}"),
+            };
+            toasts.add_toast(adw::Toast::new(&msg));
+        });
+    }
+
+    // --------------------------------------------------------- presets --
+
+    fn rebuild_presets(&self) {
+        let mut entries: Vec<PresetEntry> = Preset::ALL
+            .iter()
+            .map(|p| PresetEntry::Builtin(*p))
+            .collect();
+        for u in &self.settings.borrow().user_presets {
+            entries.push(PresetEntry::User(u.clone()));
+        }
+        let labels: Vec<String> = entries.iter().map(|e| e.label()).collect();
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        self.updating.set(true);
+        self.preset_model
+            .splice(0, self.preset_model.n_items(), &refs);
+        *self.preset_entries.borrow_mut() = entries;
+        self.updating.set(false);
+    }
+
+    fn current_entry(&self) -> Option<PresetEntry> {
+        let id = self.settings.borrow().preset.clone();
+        self.preset_entries
+            .borrow()
+            .iter()
+            .find(|e| e.id() == id)
+            .cloned()
+    }
+
+    fn save_preset_dialog(self: &Rc<Self>) {
+        let suggested = match self.current_entry() {
+            Some(PresetEntry::User(u)) => u.name,
+            _ => String::new(),
+        };
+        let entry = gtk::Entry::builder()
+            .text(&suggested)
+            .placeholder_text("e.g. SM7B, late night")
+            .max_length(40)
+            .activates_default(true)
+            .build();
+        let d = adw::AlertDialog::new(
+            Some("Save Settings as Preset"),
+            Some("It will appear under Starting point. A preset with the same name is replaced."),
+        );
+        d.set_extra_child(Some(&entry));
+        d.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
+        d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        d.set_default_response(Some("save"));
+        d.set_close_response("cancel");
+        // Save stays greyed out until there's a name.
+        d.set_response_enabled("save", !suggested.trim().is_empty());
+        let dd = d.clone();
+        entry.connect_changed(move |e| {
+            dd.set_response_enabled("save", !e.text().trim().is_empty());
+        });
+        let ui = self.clone();
+        let focus = entry.clone();
+        d.connect_response(None, move |_, resp| {
+            if resp != "save" {
+                return;
+            }
+            let name: String = entry.text().trim().chars().take(40).collect();
+            if name.is_empty() {
+                ui.toasts
+                    .add_toast(adw::Toast::new("A preset needs a name"));
+                return;
+            }
+            let replaced = {
+                let mut st = ui.settings.borrow_mut();
+                let params = Params {
+                    bypass: false,
+                    ..st.params
+                };
+                let replaced = st.user_presets.iter().any(|u| u.name == name);
+                st.user_presets.retain(|u| u.name != name);
+                st.user_presets.push(UserPreset {
+                    name: name.clone(),
+                    params,
+                });
+                st.preset = format!("user:{name}");
+                replaced
+            };
+            ui.settings.borrow().save();
+            ui.rebuild_presets();
+            ui.load_widgets_from_settings();
+            ui.update_actions(false);
+            ui.toasts.add_toast(adw::Toast::new(&if replaced {
+                format!("Updated preset “{name}”")
+            } else {
+                format!("Saved preset “{name}”")
+            }));
+        });
+        d.present(Some(&self.window));
+        // Type straight away, no click needed.
+        focus.grab_focus();
+    }
+
+    fn delete_preset_dialog(self: &Rc<Self>) {
+        let Some(PresetEntry::User(u)) = self.current_entry() else {
+            return;
+        };
+        let d = adw::AlertDialog::new(
+            Some(&format!("Delete “{}”?", u.name)),
+            Some("Your current slider settings stay as they are."),
+        );
+        d.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+        d.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        d.set_close_response("cancel");
+        let ui = self.clone();
+        d.connect_response(None, move |_, resp| {
+            if resp != "delete" {
+                return;
+            }
+            {
+                let mut st = ui.settings.borrow_mut();
+                st.user_presets.retain(|x| x.name != u.name);
+                st.preset = Preset::DynamicMic.id().into();
+            }
+            ui.settings.borrow().save();
+            ui.rebuild_presets();
+            ui.load_widgets_from_settings();
+            ui.update_actions(false);
+            ui.toasts
+                .add_toast(adw::Toast::new(&format!("Deleted preset “{}”", u.name)));
+        });
+        d.present(Some(&self.window));
+    }
+
+    // ----------------------------------------------- AppImage launcher --
+
+    /// Keep an existing launcher pointing at this AppImage if it moved, and
+    /// offer once to add one if there isn't any.
+    fn check_integration(self: &Rc<Self>) {
+        let Some(me) = integrate::appimage_path() else {
+            return;
+        };
+        match integrate::integrated_path() {
+            Some(p) if p != me => {
+                if integrate::integrate(&me).is_ok() {
+                    self.toasts.add_toast(adw::Toast::new(
+                        "Updated your applications menu to this copy of Phosphor Mic",
+                    ));
+                }
+            }
+            Some(_) => {}
+            None if !self.settings.borrow().appimage_offered => {
+                self.settings.borrow_mut().appimage_offered = true;
+                self.dirty.set(true);
+                let t = adw::Toast::builder()
+                    .title("Add Phosphor Mic to your applications menu?")
+                    .button_label("Add")
+                    .timeout(0)
+                    .build();
+                let ui = self.clone();
+                t.connect_button_clicked(move |_| ui.do_integrate());
+                self.toasts.add_toast(t);
+            }
+            None => {}
+        }
+        self.update_actions(false);
+    }
+
+    fn do_integrate(&self) {
+        let Some(me) = integrate::appimage_path() else {
+            return;
+        };
+        let msg = match integrate::integrate(&me) {
+            Ok(()) => "Added to your applications menu. Keep the AppImage where it is, \
+                       or open it again after moving it."
+                .to_string(),
+            Err(e) => format!("Couldn't add it: {e}"),
+        };
+        self.toasts
+            .add_toast(adw::Toast::builder().title(msg).timeout(6).build());
+        self.update_actions(false);
     }
 }

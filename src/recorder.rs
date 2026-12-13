@@ -4,7 +4,7 @@
 //! files. Runs on its own thread; the audio thread only pushes interleaved
 //! (raw, processed) sample pairs into a lock-free ring.
 
-use crate::engine::Shared;
+use crate::engine::{Shared, TakePaths};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use ringbuf::traits::{Consumer, Observer};
 use ringbuf::HeapCons;
@@ -20,7 +20,8 @@ type Writer = WavWriter<BufWriter<File>>;
 struct Take {
     raw: Writer,
     processed: Writer,
-    raw_path: PathBuf,
+    paths: TakePaths,
+    frames: u64,
 }
 
 pub fn recordings_dir() -> PathBuf {
@@ -47,7 +48,11 @@ fn open_take(rate: u32) -> std::io::Result<Take> {
     Ok(Take {
         raw,
         processed,
-        raw_path,
+        paths: TakePaths {
+            raw: raw_path,
+            processed: proc_path,
+        },
+        frames: 0,
     })
 }
 
@@ -64,6 +69,7 @@ pub fn run(mut cons: HeapCons<f32>, shared: Arc<Shared>, rate: u32) {
             // Drop anything stale from a previous take.
             let stale = cons.occupied_len();
             cons.skip(stale);
+            shared.take_frames.store(0, Ordering::Relaxed);
             match open_take(rate) {
                 Ok(t) => take = Some(t),
                 Err(e) => {
@@ -91,6 +97,8 @@ pub fn run(mut cons: HeapCons<f32>, shared: Arc<Shared>, rate: u32) {
                         break;
                     }
                 }
+                t.frames += (n / 2) as u64;
+                shared.take_frames.store(t.frames, Ordering::Relaxed);
                 if let Some(e) = failed {
                     shared.set_message(format!("Recording stopped: {e}"));
                     shared.recording.store(false, Ordering::Relaxed);
@@ -100,13 +108,14 @@ pub fn run(mut cons: HeapCons<f32>, shared: Arc<Shared>, rate: u32) {
         }
 
         if !shared.recording.load(Ordering::Relaxed) || shutting_down {
+            shared.paused.store(false, Ordering::Relaxed);
             if let Some(t) = take.take() {
-                let path = t.raw_path.clone();
+                let paths = t.paths.clone();
                 let r1 = t.raw.finalize();
                 let r2 = t.processed.finalize();
                 match r1.and(r2) {
                     Ok(()) => {
-                        *shared.last_take.lock().unwrap() = Some(path);
+                        *shared.last_take.lock().unwrap() = Some(paths);
                     }
                     Err(e) => shared.set_message(format!("Couldn't finish recording: {e}")),
                 }

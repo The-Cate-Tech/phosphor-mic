@@ -16,6 +16,16 @@ pub struct Settings {
     pub input: Option<String>,
     /// "modern" (Phosphor Modern, default) or "system".
     pub look: String,
+    /// Presets the user saved, listed after the built-in ones.
+    pub user_presets: Vec<UserPreset>,
+    /// The AppImage already offered to add itself to the apps menu.
+    pub appimage_offered: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct UserPreset {
+    pub name: String,
+    pub params: Params,
 }
 
 impl Default for Settings {
@@ -25,6 +35,8 @@ impl Default for Settings {
             preset: Preset::DynamicMic.id().into(),
             input: None,
             look: crate::theme::Look::DEFAULT.id().into(),
+            user_presets: Vec::new(),
+            appimage_offered: false,
         }
     }
 }
@@ -42,6 +54,10 @@ impl Settings {
             Ok(s) => match serde_json::from_str::<Settings>(&s) {
                 Ok(mut st) => {
                     st.params = st.params.sanitized();
+                    for u in &mut st.user_presets {
+                        u.params = u.params.sanitized();
+                        u.params.bypass = false;
+                    }
                     st.params.bypass = false; // always start processed
                     st
                 }
