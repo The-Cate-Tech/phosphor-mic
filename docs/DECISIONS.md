@@ -300,6 +300,35 @@ elsewhere, so it was easy to miss.
 the launcher and icons at install time, so the icon appears for everyone who
 installs it that way.
 
+### D-28 · Three AppImage bugs found on Dennis's Rocky desktop
+After D-27, the taskbar still showed a generic icon and nothing could be
+launched except from a terminal. Running his exact AppImage file through its own
+`AppRun` (earlier tests ran the program directly and missed all of this)
+showed three bugs, all from linuxdeploy's GTK hook, which runs before our code:
+1. **Wrong window name.** The hook starts the program as `AppRun.wrapped` and
+   forces X11. Under X11 (XWayland on KDE) a window is matched to its launcher,
+   and so its icon, by `WM_CLASS`, which was `AppRun.wrapped`. Even an
+   installed launcher could never match. **Fix:** the program sets its name to
+   the app ID before GTK starts, so `WM_CLASS` is
+   `io.github.the_cate_tech.PhosphorMic`; the launcher also says
+   `StartupWMClass=io.github.the_cate_tech.PhosphorMic`.
+2. **Forced light theme.** The hook exports `GTK_THEME=Adwaita:light`, which
+   overrides libadwaita: the AppImage never showed Phosphor Modern, and the
+   "Add to Menu" banner's text was dark on dark, unreadable. That is most likely
+   why the banner was never used. **Fix:** remove `GTK_THEME` before GTK starts
+   when running as an AppImage.
+3. **Broken icons once the theme is fixed.** The hook's image-loader list names
+   loaders by bare file name, which resolve against the build machine's folders.
+   Without the forced theme masking it, every symbolic icon became "missing
+   image". **Fix:** at startup the app writes a copy of the list with absolute
+   paths inside the AppImage (`$XDG_RUNTIME_DIR/phosphor-mic-loaders.cache`)
+   and points GTK at it.
+Each was confirmed by swapping the fixed program into Dennis's AppImage and
+running it through its own `AppRun`: correct `WM_CLASS`, dark Phosphor Modern
+look, icons drawn, readable banner, and *Add to Menu* wrote the launcher (with
+`StartupWMClass`) and all seven icon files.
+**Lesson:** test the AppImage through `AppRun`, never just the binary inside it.
+
 ---
 
 ## Not yet verified (0.1.0)

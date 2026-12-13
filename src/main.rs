@@ -112,7 +112,68 @@ fn main() -> ExitCode {
         return run_headless(st, record, seconds);
     }
 
+    prepare_gui_environment();
     ui::run()
+}
+
+/// The AppImage's image-loader list (loaders.cache) names each loader by bare
+/// file name, which gdk-pixbuf resolves against the build machine's folder.
+/// On any other system that folder doesn't exist, so no SVG loader is found
+/// and every symbolic icon shows as "missing image". Write a copy with
+/// absolute paths into the AppImage and point GTK at it. (DECISIONS.md D-28)
+fn fix_pixbuf_loaders() {
+    let Some(cache) = std::env::var_os("GDK_PIXBUF_MODULE_FILE").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let Some(dir) = cache.parent().map(|d| d.join("loaders")) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(&cache) else {
+        return;
+    };
+    let mut changed = false;
+    let fixed: String = text
+        .lines()
+        .map(|line| {
+            let t = line.trim();
+            if let Some(name) = t
+                .strip_prefix('"')
+                .and_then(|r| r.strip_suffix('"'))
+                .filter(|n| n.ends_with(".so") && !n.starts_with('/') && !n.contains('"'))
+            {
+                changed = true;
+                format!("\"{}\"\n", dir.join(name).display())
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect();
+    if !changed {
+        return;
+    }
+    let out_dir = dirs::runtime_dir().unwrap_or_else(std::env::temp_dir);
+    let out = out_dir.join("phosphor-mic-loaders.cache");
+    if std::fs::write(&out, fixed).is_ok() {
+        std::env::set_var("GDK_PIXBUF_MODULE_FILE", &out);
+    }
+}
+
+/// Fix-ups that must happen before GTK starts.
+fn prepare_gui_environment() {
+    if std::env::var_os("APPIMAGE").is_some() {
+        // linuxdeploy's GTK hook exports GTK_THEME=Adwaita:<light|dark>. That
+        // overrides libadwaita's own styling, so the AppImage came up light
+        // with unreadable text instead of Phosphor Modern. libadwaita apps
+        // must not have GTK_THEME set. (DECISIONS.md D-28)
+        std::env::remove_var("GTK_THEME");
+        fix_pixbuf_loaders();
+    }
+    // The AppImage starts us as "AppRun.wrapped", and the hook forces X11,
+    // where desktops match a window to its launcher (and so its icon) by the
+    // window's class, which comes from this name. Use the app ID so the
+    // window, the launcher and the icon all share one name.
+    gtk::glib::set_prgname(Some(APP_ID));
 }
 
 fn db_text(lin: f32) -> String {

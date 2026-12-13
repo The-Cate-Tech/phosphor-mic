@@ -10,3 +10,4 @@ Categories=AudioVideo;Audio;
 Keywords=microphone;mic;voice;audio;pipewire;plosive;de-esser;compressor;streaming;
 StartupNotify=true
 SingleMainWindow=true
+StartupWMClass=io.github.the_cate_tech.PhosphorMic
