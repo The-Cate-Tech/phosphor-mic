@@ -18,8 +18,9 @@ pub struct Settings {
     pub look: String,
     /// Presets the user saved, listed after the built-in ones.
     pub user_presets: Vec<UserPreset>,
-    /// The AppImage already offered to add itself to the apps menu.
-    pub appimage_offered: bool,
+    /// The user removed the AppImage's menu launcher on purpose; stop
+    /// suggesting it.
+    pub appimage_menu_declined: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -36,7 +37,7 @@ impl Default for Settings {
             input: None,
             look: crate::theme::Look::DEFAULT.id().into(),
             user_presets: Vec::new(),
-            appimage_offered: false,
+            appimage_menu_declined: false,
         }
     }
 }

@@ -58,6 +58,7 @@ modules:
       - install -Dm644 data/io.github.the_cate_tech.PhosphorMic.desktop -t /app/share/applications/
       - install -Dm644 data/io.github.the_cate_tech.PhosphorMic.metainfo.xml -t /app/share/metainfo/
       - install -Dm644 data/icons/hicolor/scalable/apps/io.github.the_cate_tech.PhosphorMic.svg -t /app/share/icons/hicolor/scalable/apps/
+      - for z in 32 48 64 128 256 512; do install -Dm644 data/icons/hicolor/${z}x${z}/apps/io.github.the_cate_tech.PhosphorMic.png -t /app/share/icons/hicolor/${z}x${z}/apps/; done
       - install -Dm644 LICENSE THIRD-PARTY.md TRADEMARKS.md -t /app/share/licenses/io.github.the_cate_tech.PhosphorMic/
     sources:
       - type: dir

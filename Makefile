@@ -9,6 +9,7 @@
 PREFIX ?= /usr/local
 ID     := io.github.the_cate_tech.PhosphorMic
 BIN    := target/release/phosphor-mic
+ICON_SIZES := 32 48 64 128 256 512
 
 .PHONY: all deps test licenses install uninstall appimage flatpak clean
 
@@ -32,6 +33,10 @@ install: $(BIN)
 	install -Dm644 data/$(ID).metainfo.xml $(DESTDIR)$(PREFIX)/share/metainfo/$(ID).metainfo.xml
 	install -Dm644 data/icons/hicolor/scalable/apps/$(ID).svg \
 		$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/$(ID).svg
+	for z in $(ICON_SIZES); do \
+		install -Dm644 data/icons/hicolor/$${z}x$${z}/apps/$(ID).png \
+			$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${z}x$${z}/apps/$(ID).png; \
+	done
 	install -Dm644 -t $(DESTDIR)$(PREFIX)/share/licenses/phosphor-mic/ LICENSE THIRD-PARTY.md TRADEMARKS.md
 	-gtk-update-icon-cache -qtf $(DESTDIR)$(PREFIX)/share/icons/hicolor 2>/dev/null
 	-update-desktop-database -q $(DESTDIR)$(PREFIX)/share/applications 2>/dev/null
@@ -41,6 +46,7 @@ uninstall:
 	      $(DESTDIR)$(PREFIX)/share/applications/$(ID).desktop \
 	      $(DESTDIR)$(PREFIX)/share/metainfo/$(ID).metainfo.xml \
 	      $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/$(ID).svg
+	for z in $(ICON_SIZES); do rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${z}x$${z}/apps/$(ID).png; done
 	rm -rf $(DESTDIR)$(PREFIX)/share/licenses/phosphor-mic
 
 appimage:

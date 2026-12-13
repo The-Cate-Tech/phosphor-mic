@@ -175,6 +175,7 @@ struct Ui {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     banner: adw::Banner,
+    menu_banner: adw::Banner,
     engine: RefCell<Option<Engine>>,
     settings: RefCell<Settings>,
     dirty: Cell<bool>,
@@ -264,6 +265,9 @@ fn knob_row(
 }
 
 fn build(app: &adw::Application) {
+    // Window icon on X11 sessions and in dialogs; Wayland panels take it
+    // from the launcher matching APP_ID instead.
+    gtk::Window::set_default_icon_name(APP_ID);
     let settings = Settings::load();
     let themer = Themer::install();
     themer.apply(Look::from_id(&settings.look));
@@ -340,6 +344,14 @@ fn build(app: &adw::Application) {
 
     let banner = adw::Banner::new("");
     banner.set_revealed(false);
+    // AppImage only: stays visible until the app is in the applications
+    // menu, because until then the taskbar can't show its icon.
+    let menu_banner = adw::Banner::builder()
+        .title("Not in your applications menu yet, so your taskbar shows a generic icon")
+        .button_label("Add to Menu")
+        .revealed(false)
+        .build();
+    menu_banner.set_action_name(Some("app.integrate"));
 
     // ------------------------------------------------------- microphone --
     let mic_group = adw::PreferencesGroup::builder().title("Microphone").build();
@@ -500,6 +512,7 @@ fn build(app: &adw::Application) {
         .child(&clamp)
         .build();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&menu_banner);
     content.append(&banner);
     content.append(&scroller);
     let toasts = adw::ToastOverlay::new();
@@ -521,6 +534,7 @@ fn build(app: &adw::Application) {
         window,
         toasts,
         banner,
+        menu_banner,
         engine: RefCell::new(Some(engine)),
         settings: RefCell::new(settings),
         dirty: Cell::new(false),
@@ -762,9 +776,12 @@ impl Ui {
         let a = gio::SimpleAction::new("unintegrate", None);
         a.connect_activate(move |_, _| {
             match integrate::unintegrate() {
-                Ok(()) => ui
-                    .toasts
-                    .add_toast(adw::Toast::new("Removed from your applications menu")),
+                Ok(()) => {
+                    ui.settings.borrow_mut().appimage_menu_declined = true;
+                    ui.dirty.set(true);
+                    ui.toasts
+                        .add_toast(adw::Toast::new("Removed from your applications menu"))
+                }
                 Err(e) => ui
                     .toasts
                     .add_toast(adw::Toast::new(&format!("Couldn't remove it: {e}"))),
@@ -1076,6 +1093,11 @@ impl Ui {
         let ours = integrate::integrated_path();
         set("integrate", appimage.is_some() && ours != appimage);
         set("unintegrate", ours.is_some());
+        let show =
+            appimage.is_some() && ours.is_none() && !self.settings.borrow().appimage_menu_declined;
+        if self.menu_banner.is_revealed() != show {
+            self.menu_banner.set_revealed(show);
+        }
     }
 
     fn save_take(&self, raw: bool) {
@@ -1267,33 +1289,19 @@ impl Ui {
     // ----------------------------------------------- AppImage launcher --
 
     /// Keep an existing launcher pointing at this AppImage if it moved, and
-    /// offer once to add one if there isn't any.
+    /// show the "Add to Menu" banner while there isn't one.
     fn check_integration(self: &Rc<Self>) {
         let Some(me) = integrate::appimage_path() else {
             return;
         };
-        match integrate::integrated_path() {
-            Some(p) if p != me => {
-                if integrate::integrate(&me).is_ok() {
-                    self.toasts.add_toast(adw::Toast::new(
-                        "Updated your applications menu to this copy of Phosphor Mic",
-                    ));
-                }
+        if let Some(p) = integrate::integrated_path() {
+            // Rewrite even when the path matches, so an older launcher picks
+            // up new icon sizes after an update.
+            if integrate::integrate(&me).is_ok() && p != me {
+                self.toasts.add_toast(adw::Toast::new(
+                    "Updated your applications menu to this copy of Phosphor Mic",
+                ));
             }
-            Some(_) => {}
-            None if !self.settings.borrow().appimage_offered => {
-                self.settings.borrow_mut().appimage_offered = true;
-                self.dirty.set(true);
-                let t = adw::Toast::builder()
-                    .title("Add Phosphor Mic to your applications menu?")
-                    .button_label("Add")
-                    .timeout(0)
-                    .build();
-                let ui = self.clone();
-                t.connect_button_clicked(move |_| ui.do_integrate());
-                self.toasts.add_toast(t);
-            }
-            None => {}
         }
         self.update_actions(false);
     }
@@ -1303,9 +1311,13 @@ impl Ui {
             return;
         };
         let msg = match integrate::integrate(&me) {
-            Ok(()) => "Added to your applications menu. Keep the AppImage where it is, \
-                       or open it again after moving it."
-                .to_string(),
+            Ok(()) => {
+                self.settings.borrow_mut().appimage_menu_declined = false;
+                self.dirty.set(true);
+                "Added to your applications menu. Restart Phosphor Mic once to see the icon \
+                 in the taskbar."
+                    .to_string()
+            }
             Err(e) => format!("Couldn't add it: {e}"),
         };
         self.toasts

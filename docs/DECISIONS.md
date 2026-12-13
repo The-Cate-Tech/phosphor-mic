@@ -272,6 +272,34 @@ the Flatpak already integrate, so none of this appears for them.
 asking), and requiring AppImageLauncher/Gear Lever (an extra install for a
 two-file job).
 
+### D-27 · Making the icon show up for everyone
+**Problem (Dennis):** the taskbar showed a generic icon, and it has to work
+for other people, not just on his machine. Checking his `~/.local/share`
+showed why: no Phosphor Mic launcher or icon had been installed. On KDE
+Wayland (and GNOME) the taskbar finds an app's icon through the launcher whose
+name matches the app's ID, so an AppImage with no launcher always gets the
+generic icon. The *Add* offer was a notice that disappears when you click
+elsewhere, so it was easy to miss.
+**Changes.**
+* **The offer is now a banner at the top** that stays while the AppImage isn't
+  in the menu: "Not in your applications menu yet, so your taskbar shows a
+  generic icon · Add to Menu". It goes away once added, and stops appearing if
+  the user later removes the launcher on purpose (*Menu → Remove from
+  Applications Menu*).
+* **PNG icons at 32, 48, 64, 128, 256 and 512 px** ship next to the SVG, in
+  every format (native install, Flatpak, AppImage, and what *Add* installs).
+  Phosphor and Phosphor Burn do the same; some panels and docks only pick up
+  raster icons.
+* *Add* now refreshes the caches desktops read: GTK's icon cache,
+  update-desktop-database, and KDE's `kbuildsycoca6`/`5`. Each is optional and
+  skipped if missing.
+* Every start rewrites an existing launcher made by Phosphor Mic, so updating
+  the AppImage also updates the installed icons.
+* The window also sets its icon name, which X11 sessions use directly.
+**For the Flatpak and native installs** none of this is needed: both install
+the launcher and icons at install time, so the icon appears for everyone who
+installs it that way.
+
 ---
 
 ## Not yet verified (0.1.0)

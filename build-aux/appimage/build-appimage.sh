@@ -52,6 +52,10 @@ install -Dm644 "data/$ID.desktop" "$APPDIR/usr/share/applications/$ID.desktop"
 install -Dm644 "data/$ID.metainfo.xml" "$APPDIR/usr/share/metainfo/$ID.appdata.xml"
 install -Dm644 "data/icons/hicolor/scalable/apps/$ID.svg" \
                "$APPDIR/usr/share/icons/hicolor/scalable/apps/$ID.svg"
+for z in 32 48 64 128 256 512; do
+    install -Dm644 "data/icons/hicolor/${z}x${z}/apps/$ID.png" \
+                   "$APPDIR/usr/share/icons/hicolor/${z}x${z}/apps/$ID.png"
+done
 
 export PATH="$TOOLS:$PATH"
 export DEPLOY_GTK_VERSION=4

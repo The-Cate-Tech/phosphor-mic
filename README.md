@@ -79,9 +79,9 @@ chmod +x Phosphor-Mic-*.AppImage
 The AppImage bundles GTK 4 and libadwaita but uses your system's PipeWire. It
 needs glibc 2.39+ (Rocky/RHEL 10, Debian 13, Fedora 40+, Arch).
 
-An AppImage doesn't add itself to your app menu or dash. The first time you
-open it, Phosphor Mic offers to do that (a launcher and icon in
-`~/.local/share`, nothing else). Put the AppImage where it will live first,
+An AppImage doesn't add itself to your app menu or dash, and until it's there
+your taskbar shows a generic icon. Phosphor Mic shows an *Add to Menu* banner
+until you do (a launcher and icons in `~/.local/share`, nothing else). Put the AppImage where it will live first,
 e.g. `~/Applications`; if you move it later, just open it once from the new
 place and the launcher follows. *Menu → Remove from Applications Menu* undoes it.
 

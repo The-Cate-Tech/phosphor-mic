@@ -12,8 +12,42 @@ use crate::APP_ID;
 use std::path::{Path, PathBuf};
 
 const DESKTOP: &str = include_str!("../data/io.github.the_cate_tech.PhosphorMic.desktop");
-const ICON: &str =
+const ICON_SVG: &str =
     include_str!("../data/icons/hicolor/scalable/apps/io.github.the_cate_tech.PhosphorMic.svg");
+/// PNG sizes next to the SVG: some panels, docks and older icon loaders only
+/// pick up raster icons (Phosphor and Phosphor Burn ship both for this reason).
+const ICON_PNGS: [(u32, &[u8]); 6] = [
+    (
+        32,
+        include_bytes!("../data/icons/hicolor/32x32/apps/io.github.the_cate_tech.PhosphorMic.png"),
+    ),
+    (
+        48,
+        include_bytes!("../data/icons/hicolor/48x48/apps/io.github.the_cate_tech.PhosphorMic.png"),
+    ),
+    (
+        64,
+        include_bytes!("../data/icons/hicolor/64x64/apps/io.github.the_cate_tech.PhosphorMic.png"),
+    ),
+    (
+        128,
+        include_bytes!(
+            "../data/icons/hicolor/128x128/apps/io.github.the_cate_tech.PhosphorMic.png"
+        ),
+    ),
+    (
+        256,
+        include_bytes!(
+            "../data/icons/hicolor/256x256/apps/io.github.the_cate_tech.PhosphorMic.png"
+        ),
+    ),
+    (
+        512,
+        include_bytes!(
+            "../data/icons/hicolor/512x512/apps/io.github.the_cate_tech.PhosphorMic.png"
+        ),
+    ),
+];
 const MARK: &str = "X-Phosphor-Mic-AppImage=";
 
 /// Path of the running AppImage, if this is one.
@@ -27,11 +61,52 @@ fn desktop_file() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("applications").join(format!("{APP_ID}.desktop")))
 }
 
-fn icon_file() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| {
-        d.join("icons/hicolor/scalable/apps")
-            .join(format!("{APP_ID}.svg"))
-    })
+fn hicolor() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("icons/hicolor"))
+}
+
+/// Every icon file we install: (path, contents).
+fn icon_files() -> Vec<(PathBuf, &'static [u8])> {
+    let Some(h) = hicolor() else {
+        return Vec::new();
+    };
+    let mut v = vec![(
+        h.join("scalable/apps").join(format!("{APP_ID}.svg")),
+        ICON_SVG.as_bytes(),
+    )];
+    for (size, bytes) in ICON_PNGS {
+        v.push((
+            h.join(format!("{size}x{size}/apps"))
+                .join(format!("{APP_ID}.png")),
+            bytes,
+        ));
+    }
+    v
+}
+
+/// Ask the desktop to notice new launchers/icons right away. Each tool is
+/// optional; missing ones are skipped silently.
+fn refresh_caches() {
+    let run = |cmd: &str, args: &[&std::ffi::OsStr]| {
+        let _ = std::process::Command::new(cmd)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    };
+    if let Some(h) = hicolor() {
+        // -t: don't require an index.theme in the user's hicolor folder.
+        run(
+            "gtk-update-icon-cache",
+            &["-q".as_ref(), "-t".as_ref(), "-f".as_ref(), h.as_os_str()],
+        );
+    }
+    if let Some(d) = desktop_file().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        run("update-desktop-database", &[d.as_os_str()]);
+    }
+    // KDE Plasma 6 / 5 keep their own menu cache.
+    run("kbuildsycoca6", &[]);
+    run("kbuildsycoca5", &[]);
 }
 
 /// The AppImage path our launcher points at, if we installed one.
@@ -73,23 +148,21 @@ fn desktop_text(appimage: &Path) -> String {
 
 /// Add (or refresh) the launcher and icon for this AppImage.
 pub fn integrate(appimage: &Path) -> std::io::Result<()> {
-    let (Some(desk), Some(icon)) = (desktop_file(), icon_file()) else {
+    let Some(desk) = desktop_file() else {
         return Err(std::io::Error::other("no home data folder"));
     };
-    if let Some(d) = icon.parent() {
-        std::fs::create_dir_all(d)?;
+    for (path, bytes) in icon_files() {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&path, bytes)?;
     }
-    std::fs::write(&icon, ICON)?;
     if let Some(d) = desk.parent() {
         std::fs::create_dir_all(d)?;
     }
+    // Launcher last, so the menu never shows it before its icon exists.
     std::fs::write(&desk, desktop_text(appimage))?;
-    // Nudge menus that cache; harmless if the tools aren't installed.
-    if let Some(d) = desk.parent() {
-        let _ = std::process::Command::new("update-desktop-database")
-            .arg(d)
-            .status();
-    }
+    refresh_caches();
     Ok(())
 }
 
@@ -101,9 +174,10 @@ pub fn unintegrate() -> std::io::Result<()> {
     if let Some(d) = desktop_file() {
         let _ = std::fs::remove_file(d);
     }
-    if let Some(i) = icon_file() {
-        let _ = std::fs::remove_file(i);
+    for (path, _) in icon_files() {
+        let _ = std::fs::remove_file(path);
     }
+    refresh_caches();
     Ok(())
 }
 
@@ -121,5 +195,15 @@ mod tests {
             .trim_end()
             .ends_with("X-Phosphor-Mic-AppImage=/home/u/Apps/Phosphor Mic $1.AppImage"));
         assert_eq!(t.matches("Exec=").count(), 2); // Exec + TryExec
+    }
+
+    #[test]
+    fn bundled_pngs_are_real_pngs_of_the_right_size() {
+        for (size, bytes) in ICON_PNGS {
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+            let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+            assert_eq!((w, h), (size, size));
+        }
     }
 }
