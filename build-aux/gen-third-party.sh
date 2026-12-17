@@ -24,6 +24,9 @@ ALLOWED=(
     "Apache-2.0" "Unlicense OR MIT" "ISC" "BSD-3-Clause" "MPL-2.0"
     "Apache-2.0 WITH LLVM-exception" "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
     "(MIT OR Apache-2.0) AND Unicode-3.0"
+    # Reviewed 2026-12-17 when the AI noise remover (tract) came in:
+    "MIT / Apache-2.0" "Unlicense/MIT" "Zlib" "CC0-1.0"
+    "BlueOak-1.0.0 OR MIT OR Apache-2.0" "BSD-2-Clause OR Apache-2.0 OR MIT"
 )
 bad=0
 while IFS='|' read -r pkg lic; do

@@ -344,6 +344,65 @@ as a fallback when writing to `~/.local/share` fails.
 Still home-folder only: no root, nothing system-wide, and only files carrying
 Phosphor Mic's own marker line are ever rewritten or removed.
 
+### D-30 · AI noise removal is in; AI echo removal is not, and why
+**Request (Dennis):** bake in an AI echo-removal tool, GPU or hardware
+accelerated, for real-time removal of echo and background noise.
+**What was built:** a **Background noise** slider running **DeepFilterNet3**
+(Hendrik Schröter, MIT/Apache-2.0) through the `deep-filter-rt` crate and the
+tract engine: pure Rust, model compiled in (8.6 MB), nothing downloaded, no
+audio leaves the machine. It runs first in the chain. The slider sets how far
+the model may turn noise down (6 to 40 dB, no limit at 100%); 0 switches it off.
+**Measured** (synthetic speech, 15 dB SNR hiss, heavy synthetic room):
+| | Noise in the pauses | Speech-to-echo-tail ratio |
+|---|---|---|
+| DeepFilterNet3 | **24 dB quieter** | 6.1 → 8.3 dB |
+| DPDFNet-2 / -8 (Ceva, Apache-2.0) | not measured | 6.1 → 8.0 / 7.5 dB |
+| Classical late-reverb spectral subtraction (prototype) | n/a | 6.1 → 8-10 dB, but damaged clean speech (13-15 dB SI-SDR) |
+**Echo:** both open real-time models are noise removers; neither removes
+reverb to any useful degree, and the classical method costs more voice quality
+than it gains. NVIDIA's own real-time models that do this are licensed
+non-commercial, which can't ship in a GPL app. So "Room echo" stays the honest
+expander (D-09), and the slider texts say what each does. Revisit when an open
+real-time dereverb model exists.
+**GPU: no.** The model takes about 1.2 ms per 10 ms of audio on a slow 2-core
+cloud VM (upstream quotes ~2.5% of a desktop core). A GPU can't beat that for
+live audio: copying 10 ms frames to the card and back costs more than the
+math, and bundling a GPU runtime (ONNX Runtime + CUDA) would add hundreds of MB
+and work on NVIDIA only. The "hardware acceleration" that applies is the CPU's
+vector instructions (AVX2/FMA), which tract uses.
+**Costs, stated in the UI:** 40 ms of delay while on (10 ms framing + the
+model's 30 ms look-ahead); binary grows from 1 MB to 34 MB; Rust 1.96+ to build.
+**Details.** The unprocessed signal is delayed by the same 40 ms, so the A/B
+switch and `raw.wav` stay lined up with the processed sound. Denormals are
+flushed around the model. If the model fails to load, the slider is disabled
+and everything else works. File mode applies it to 48 kHz files only (the model's rate).
+Presets start it at 50% (shotgun 70%, Clean 0%).
+
+### D-31 · "Hear yourself", and Processing moved next to it
+Tuning by ear needs ears on the result. A **Listen** group sits right under
+the meters with **Hear yourself** (plays the processed sound to the default
+output; made and removed on demand, never left on at start) and the
+**Processing** A/B switch, which used to be at the very bottom of the window.
+The text says headphones, because speakers would feed back into the mic (the
+limiter caps the level, but it would still howl).
+
+### D-32 · Bugs and rough edges found in the review
+* **Takes could overwrite each other:** two recordings started within the same
+  second got the same file name. Names now get " (2)", " (3)"...
+* **Broken status icon on some desktops:** the coach's "all good" icon
+  (`emblem-ok-symbolic`) doesn't exist in several icon themes and drew as a
+  broken image. It's now a colored dot, independent of the theme.
+* **Mic meter showed processed audio once noise removal ran:** the engine now
+  measures the mic and clipping before anything touches the signal.
+* **Hear-yourself switch could lie:** if the stream fails to start, the switch
+  flips back within a second.
+* New coach tip: steady noise in the pauses while Background noise is off
+  suggests turning it up.
+* The release workflow now publishes the AppImage even if the Flatpak job fails.
+* New license expressions from the model's dependencies (Zlib, CC0-1.0, and
+  three "X OR MIT OR Apache" spellings) were reviewed and added to the
+  allow-list; THIRD-PARTY.md now has a section for the model itself.
+
 ---
 
 ## Not yet verified (0.1.0)
@@ -351,7 +410,10 @@ Phosphor Mic's own marker line are ever rewritten or removed.
 * The AppImage on Rocky 10 itself (built and run on Ubuntu 24.04 so far; D-24).
 * The Flatpak running: it builds on GitHub (D-22) but hasn't been installed.
 * Phosphor Modern on libadwaita 1.6+ (Rocky 10 ships 1.6.6).
-* Real voices and rooms: all DSP tests use synthetic audio.
+* Real voices and rooms: all DSP tests use synthetic audio, and the noise and
+  echo numbers in D-30 come from a synthesized voice in a synthetic room.
+* Hear yourself on real headphones (tested into a virtual output device).
+* The noise model's CPU use on a desktop CPU (measured only on a 2-core cloud VM).
 * The menu launcher on KDE Plasma and GNOME themselves (the file it writes
   passes desktop-file-validate; tested under a bare X server).
 * Save As through the Flatpak's file portal (tested with GTK's own dialog).

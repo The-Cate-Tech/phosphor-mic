@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 description = "Problem-first microphone tuner for Linux: a PipeWire virtual mic that tames pops, room tail, sibilance and level swings."
 repository = "https://github.com/The-Cate-Tech/phosphor-mic"
 readme = "README.md"
-rust-version = "1.92"
+rust-version = "1.96"
 
 [dependencies]
 # GUI. Base feature levels are kept low so it builds on Debian 12+/Rocky 10/Arch.
@@ -25,6 +25,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+deep-filter-rt = "0.2"
+ndarray = "0.17"
+no_denormals = "0.3.0"
 
 [profile.release]
 opt-level = 3

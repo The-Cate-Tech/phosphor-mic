@@ -51,7 +51,9 @@ jobs:
           cache-key: flatpak-builder-${{ github.sha }}
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
+    # The AppImage is the main download: publish it even if the Flatpak job
+    # fails, so a tag never ends up as a release with nothing attached.
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.appimage.result == 'success'
     needs: [appimage, flatpak]
     runs-on: ubuntu-24.04
     steps:

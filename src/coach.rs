@@ -27,6 +27,11 @@ pub struct Coach {
     quiet_for: f32,
     limiter_hits: f32,
     silent_for: f32,
+    /// Set by the caller: the Background noise slider is at zero.
+    pub noise_off: bool,
+    floor_min: f32,
+    floor_t: f32,
+    noisy_windows: u32,
 }
 
 impl Coach {
@@ -53,6 +58,19 @@ impl Coach {
             self.silent_for += dt;
         } else {
             self.silent_for = 0.0;
+        }
+
+        // Steady background noise: the quietest moment in each 3 s window
+        // (the pauses between words) still isn't quiet.
+        if self.floor_t == 0.0 {
+            self.floor_min = f32::MAX;
+        }
+        self.floor_min = self.floor_min.min(m.in_peak);
+        self.floor_t += dt;
+        if self.floor_t >= 3.0 {
+            let noisy = self.floor_min > 0.004 && self.floor_min < 0.25;
+            self.noisy_windows = if noisy { self.noisy_windows + 1 } else { 0 };
+            self.floor_t = 0.0;
         }
 
         // Speech consistently low.
@@ -92,6 +110,12 @@ impl Coach {
             return Tip {
                 level: Level::Warn,
                 text: "Quiet signal. Get closer (2–3 inches) before adding gain; distance adds room echo.",
+            };
+        }
+        if self.noisy_windows >= 2 && self.noise_off {
+            return Tip {
+                level: Level::Info,
+                text: "Steady background noise. Turn up Background noise to remove it.",
             };
         }
         if self.limiter_hits > 3.0 {
@@ -136,6 +160,38 @@ mod tests {
         let mut c = Coach::default();
         for _ in 0..100 {
             assert_eq!(c.update(&snap(), 0.05).level, Level::Good);
+        }
+    }
+
+    #[test]
+    fn steady_noise_suggests_the_noise_slider_only_when_it_is_off() {
+        let hissy = MeterSnapshot {
+            in_peak: 0.02,
+            ..snap()
+        };
+        let mut c = Coach {
+            noise_off: true,
+            ..Coach::default()
+        };
+        let mut last = c.update(&hissy, 0.05);
+        for _ in 0..140 {
+            last = c.update(&hissy, 0.05);
+        }
+        assert_eq!(last.level, Level::Info);
+        assert!(last.text.contains("Background noise"));
+        c.noise_off = false;
+        assert_eq!(c.update(&hissy, 0.05).level, Level::Good);
+        // A clean mic (quiet pauses) never triggers it.
+        let mut c = Coach {
+            noise_off: true,
+            ..Coach::default()
+        };
+        for i in 0..200 {
+            let m = MeterSnapshot {
+                in_peak: if i % 10 == 0 { 0.0005 } else { 0.3 },
+                ..snap()
+            };
+            assert_eq!(c.update(&m, 0.05).level, Level::Good);
         }
     }
 

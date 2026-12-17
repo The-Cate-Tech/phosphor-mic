@@ -169,6 +169,8 @@ pub struct BlockStats {
     pub in_peak: f32,
     /// Output peak, linear.
     pub out_peak: f32,
+    /// Filled in by the engine: how much the AI noise remover took off.
+    pub noise_gr_db: f32,
     pub pop_gr_db: f32,
     pub room_gr_db: f32,
     pub s_gr_db: f32,

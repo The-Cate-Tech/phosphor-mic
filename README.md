@@ -8,11 +8,15 @@ Instead of a wall of plugins, you get one slider per thing you can hear:
 
 | Slider | What it does | What it can't do |
 |---|---|---|
+| **Background noise** | AI noise removal (DeepFilterNet3) running on your CPU: fans, hiss, keyboards, traffic. Measured about 24 dB quieter on test speech. Adds 40 ms of delay while on | Remove room echo: it's a noise remover, and takes only about 2 dB off reverb |
 | **Pops** | Dynamic low-cut that engages only while a plosive burst dominates the low end, then holds ~45 ms into the vowel | Restore a consonant the pop buried. A pop filter or foam still wins. |
 | **Room echo** | Downward expander keyed to your recent speech level: shortens the ring *between* words and drops the noise floor in pauses | Remove reflections that overlap the words themselves |
 | **Harsh S** | De-esser: turns down everything above 4.5 kHz while a 7 kHz band dominates | Fix a harsh mic or a bad EQ |
 | **Level swings** | Soft-knee RMS leveler with automatic make-up gain | Rescue a signal that's buried in noise |
 | **Rumble cut** | 24 dB/oct high-pass, 40–160 Hz | |
+
+**Hear yourself** plays the result in your headphones while you tune, and the
+**Processing** switch right under it flips to the raw mic to compare.
 
 Plus input/output gain, a −1 dBFS look-ahead limiter that's always on, live
 meters, a per-stage "how much is this cutting right now" readout, an A/B
@@ -40,8 +44,10 @@ point*, marked "(yours)".
 | Ctrl+S | Save processed take as… |
 | Ctrl+Q | Quit |
 
-The whole chain adds about 1.5 ms of look-ahead plus one PipeWire quantum.
-It runs on one CPU core at a tiny fraction of its time: no GPU needed.
+Without Background noise, the chain adds about 1.5 ms plus one PipeWire
+quantum. With it, 40 ms more. Everything runs on one CPU core (the AI model
+takes a few percent of it): no GPU needed, nothing downloaded, and no audio
+ever leaves your machine.
 
 ## Honest limits
 
@@ -131,7 +137,7 @@ Settings live in `~/.config/phosphor-mic/settings.json`.
 ## How it works
 
 ```
-mic ──► capture stream ──► [gain → rumble → pops → room → de-ess → leveler → gain → limiter] ──► ring ──► "Phosphor Mic" (Audio/Source)
+mic ──► capture stream ──► [AI noise removal → gain → rumble → pops → room → de-ess → leveler → gain → limiter] ──► ring ──► "Phosphor Mic" (Audio/Source)
                                        │
                                        └─► raw + processed ──► recorder thread ──► WAV
 ```
@@ -139,13 +145,15 @@ mic ──► capture stream ──► [gain → rumble → pops → room → de
 * `src/dsp.rs`: the chain. No allocation, safe on PipeWire's real-time thread. Unit-tested on synthetic pops, tails, sibilance and level jumps.
 * `src/engine.rs`: two PipeWire streams in one node group (same clock), registry watching for mics and for apps linked to the output.
 * `src/ui.rs`: GTK 4 + libadwaita.
+* `src/denoise.rs`: the AI noise remover (DeepFilterNet3 via `deep-filter-rt` and tract).
 * `src/coach.rs`: meter readings → one plain-language tip.
 * `src/theme.rs`: Phosphor Modern (ported from Phosphor's `_MODERN` tokens) and System looks.
 
 ## Roadmap
 
 * **Calibration wizard**: 10 s of speech plus a clap → measured gain, pops and room decay → settings, plus what to fix physically.
-* **Noise removal** via DeepFilterNet's Rust core (libDF), CPU, optional.
+* **Echo removal that works inside words**: no open real-time model does this
+  yet (see DECISIONS.md D-30); to be added when one exists under a compatible license.
 * **Offline repair** mode with heavier models (GPU via ONNX Runtime) for recordings.
 * Stereo/multichannel interfaces: choose which input channel is the mic.
 * Autostart on login, tray icon.

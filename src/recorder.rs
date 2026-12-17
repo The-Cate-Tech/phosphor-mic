@@ -34,7 +34,16 @@ pub fn recordings_dir() -> PathBuf {
 fn open_take(rate: u32) -> std::io::Result<Take> {
     let dir = recordings_dir();
     std::fs::create_dir_all(&dir)?;
-    let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S");
+    let mut stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S").to_string();
+    // Two takes started within the same second must not overwrite each other.
+    let base = stamp.clone();
+    let mut n = 2;
+    while dir.join(format!("{stamp} raw.wav")).exists()
+        || dir.join(format!("{stamp} processed.wav")).exists()
+    {
+        stamp = format!("{base} ({n})");
+        n += 1;
+    }
     let spec = WavSpec {
         channels: 1,
         sample_rate: rate,

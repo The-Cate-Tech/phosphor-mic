@@ -12,6 +12,7 @@
 //! clock. A small ring buffer sits between them; the output side trims it so
 //! latency can't creep up.
 
+use crate::denoise::Denoiser;
 use crate::dsp::Processor;
 use crate::params::{Meters, Params, SharedParams};
 use pipewire as pw;
@@ -67,6 +68,10 @@ pub struct Shared {
     pub input_state: Mutex<InputState>,
     /// True while at least one app is pulling from the Phosphor Mic node.
     pub output_in_use: AtomicBool,
+    /// The AI noise remover loaded and is usable.
+    pub denoise_available: AtomicBool,
+    /// "Hear yourself": the result is also being played to the speakers/headphones.
+    pub monitoring: AtomicBool,
     pub recording: AtomicBool,
     /// While set, a recording keeps its files open but writes nothing, so
     /// the paused stretch is simply left out of the take.
@@ -88,6 +93,7 @@ impl Shared {
 
 enum Cmd {
     SetInput(Option<String>),
+    SetMonitor(bool),
     Quit,
 }
 
@@ -107,6 +113,8 @@ impl Engine {
             devices_gen: AtomicU64::new(0),
             input_state: Mutex::new(InputState::Connecting),
             output_in_use: AtomicBool::new(false),
+            denoise_available: AtomicBool::new(false),
+            monitoring: AtomicBool::new(false),
             recording: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             take_frames: AtomicU64::new(0),
@@ -150,6 +158,11 @@ impl Engine {
         let _ = self.tx.send(Cmd::SetInput(node_name));
     }
 
+    /// Play the processed sound to the default output too ("Hear yourself").
+    pub fn set_monitor(&self, on: bool) {
+        let _ = self.tx.send(Cmd::SetMonitor(on));
+    }
+
     pub fn set_params(&self, p: &Params) {
         self.shared.params.store(p);
     }
@@ -176,7 +189,10 @@ impl Drop for Engine {
 /// ever `try_lock`s it, so it never blocks.
 struct Pipeline {
     dsp: Processor,
+    denoiser: Option<Denoiser>,
+    denoise_on: bool,
     out_prod: HeapProd<f32>,
+    mon_prod: HeapProd<f32>,
     rec_prod: HeapProd<f32>,
     raw: Vec<f32>,
     work: Vec<f32>,
@@ -191,6 +207,60 @@ struct CaptureData {
 struct OutputData {
     cons: ringbuf::HeapCons<f32>,
     scratch: Vec<f32>,
+}
+
+struct MonitorData {
+    cons: Arc<Mutex<ringbuf::HeapCons<f32>>>,
+    scratch: Vec<f32>,
+}
+
+struct Monitor {
+    stream: StreamRc,
+    _listener: StreamListener<MonitorData>,
+}
+
+/// Fill a PipeWire output buffer from a ring, padding with silence and
+/// trimming the ring so latency can't build up.
+fn play_from_ring(
+    stream: &pw::stream::Stream,
+    cons: &mut ringbuf::HeapCons<f32>,
+    scratch: &mut [f32],
+) {
+    let Some(mut buffer) = stream.dequeue_buffer() else {
+        return;
+    };
+    let requested = buffer.requested() as usize;
+    let datas = buffer.datas_mut();
+    if datas.is_empty() {
+        return;
+    }
+    let data = &mut datas[0];
+    let n = if let Some(bytes) = data.data() {
+        let max = (bytes.len() / 4).min(MAX_BLOCK);
+        let n = if requested > 0 {
+            requested.min(max)
+        } else {
+            max
+        };
+        // Keep latency bounded: never hold more than ~3 cycles.
+        let excess = cons.occupied_len().saturating_sub(n * 3);
+        if excess > 0 {
+            cons.skip(excess);
+        }
+        let got = cons.pop_slice(&mut scratch[..n]);
+        scratch[got..n].fill(0.0);
+        let (frames, _) = bytes.as_chunks_mut::<4>();
+        for (dst, s) in frames.iter_mut().zip(&scratch[..n]) {
+            *dst = s.to_le_bytes();
+        }
+        n
+    } else {
+        0
+    };
+    let chunk = data.chunk_mut();
+    *chunk.offset_mut() = 0;
+    *chunk.stride_mut() = 4;
+    *chunk.size_mut() = (n * 4) as u32;
 }
 
 struct Capture {
@@ -234,8 +304,28 @@ fn pw_main(
     // ---- ring between capture and output (0.5 s max) ----
     let (out_prod, out_cons) = HeapRb::<f32>::new(RATE as usize / 2).split();
 
+    // ---- ring for "Hear yourself" (same size) ----
+    let (mon_prod, mon_cons) = HeapRb::<f32>::new(RATE as usize / 2).split();
+    let mon_cons = Arc::new(Mutex::new(mon_cons));
+
+    // The AI noise remover: loading the model takes a moment, so do it here,
+    // before any audio flows.
+    let denoiser = match Denoiser::new() {
+        Ok(d) => {
+            shared.denoise_available.store(true, Ordering::Relaxed);
+            Some(d)
+        }
+        Err(e) => {
+            shared.set_message(format!("AI noise removal isn't available: {e}"));
+            None
+        }
+    };
+
     let pipeline = Arc::new(Mutex::new(Pipeline {
         dsp: Processor::new(RATE as f32, shared.params.load()),
+        denoiser,
+        denoise_on: false,
+        mon_prod,
         out_prod,
         rec_prod,
         raw: vec![0.0; MAX_BLOCK],
@@ -265,43 +355,7 @@ fn pw_main(
             cons: out_cons,
             scratch: vec![0.0; MAX_BLOCK],
         })
-        .process(|stream, d| {
-            let Some(mut buffer) = stream.dequeue_buffer() else {
-                return;
-            };
-            let requested = buffer.requested() as usize;
-            let datas = buffer.datas_mut();
-            if datas.is_empty() {
-                return;
-            }
-            let data = &mut datas[0];
-            let n = if let Some(bytes) = data.data() {
-                let max = (bytes.len() / 4).min(MAX_BLOCK);
-                let n = if requested > 0 {
-                    requested.min(max)
-                } else {
-                    max
-                };
-                // Keep latency bounded: never hold more than ~3 cycles.
-                let excess = d.cons.occupied_len().saturating_sub(n * 3);
-                if excess > 0 {
-                    d.cons.skip(excess);
-                }
-                let got = d.cons.pop_slice(&mut d.scratch[..n]);
-                d.scratch[got..n].fill(0.0);
-                let (frames, _) = bytes.as_chunks_mut::<4>();
-                for (dst, s) in frames.iter_mut().zip(&d.scratch[..n]) {
-                    *dst = s.to_le_bytes();
-                }
-                n
-            } else {
-                0
-            };
-            let chunk = data.chunk_mut();
-            *chunk.offset_mut() = 0;
-            *chunk.stride_mut() = 4;
-            *chunk.size_mut() = (n * 4) as u32;
-        })
+        .process(|stream, d| play_from_ring(stream, &mut d.cons, &mut d.scratch))
         .register()?;
 
     let fmt = format_params();
@@ -386,10 +440,40 @@ fn pw_main(
                         *dst = f32::from_le_bytes(*src);
                     }
                     pl.work[..n].copy_from_slice(&pl.raw[..n]);
-                    pl.dsp.set_params(d.shared.params.load());
-                    let stats = pl.dsp.process(&mut pl.work[..n]);
+                    let params = d.shared.params.load();
+                    // Measure the mic before anything touches it.
+                    let mut in_peak = 0.0f32;
+                    for v in &pl.raw[..n] {
+                        in_peak = in_peak.max(v.abs());
+                    }
+                    // AI noise removal first, so the rest of the chain works on
+                    // a clean voice. `raw` becomes the equally delayed dry copy.
+                    let mut noise_gr = 0.0;
+                    let want = params.noise > 0.0;
+                    if let Some(den) = pl.denoiser.as_mut().filter(|_| want) {
+                        if !pl.denoise_on {
+                            den.reset();
+                            pl.denoise_on = true;
+                        }
+                        noise_gr = den.process(
+                            &mut pl.work[..n],
+                            &mut pl.raw[..n],
+                            params.noise,
+                            params.bypass,
+                        );
+                    } else {
+                        pl.denoise_on = false;
+                    }
+                    pl.dsp.set_params(params);
+                    let mut stats = pl.dsp.process(&mut pl.work[..n]);
+                    stats.in_peak = in_peak;
+                    stats.clipped = in_peak >= 0.999;
+                    stats.noise_gr_db = if params.bypass { 0.0 } else { noise_gr };
                     d.shared.meters.publish(&stats);
                     let _ = pl.out_prod.push_slice(&pl.work[..n]);
+                    if d.shared.monitoring.load(Ordering::Relaxed) {
+                        let _ = pl.mon_prod.push_slice(&pl.work[..n]);
+                    }
                     if d.shared.recording.load(Ordering::Relaxed)
                         && !d.shared.paused.load(Ordering::Relaxed)
                     {
@@ -510,6 +594,65 @@ fn pw_main(
         })
         .register();
 
+    // ---- "Hear yourself": a playback stream made and dropped on demand ----
+    let monitor: Rc<RefCell<Option<Monitor>>> = Rc::new(RefCell::new(None));
+    let set_monitor = {
+        let core = core.clone();
+        let shared = shared.clone();
+        let monitor = monitor.clone();
+        let group = group.clone();
+        move |on: bool| -> Result<(), pw::Error> {
+            if let Some(old) = monitor.borrow_mut().take() {
+                let _ = old.stream.disconnect();
+            }
+            shared.monitoring.store(false, Ordering::Relaxed);
+            if !on {
+                return Ok(());
+            }
+            let mut props = properties! {
+                *pw::keys::MEDIA_TYPE => "Audio",
+                *pw::keys::MEDIA_CATEGORY => "Playback",
+                *pw::keys::MEDIA_ROLE => "Communication",
+                *pw::keys::NODE_NAME => "phosphor_mic_monitor",
+                *pw::keys::NODE_DESCRIPTION => "Phosphor Mic (hear yourself)",
+                *pw::keys::NODE_GROUP => group.as_str(),
+                *pw::keys::NODE_LATENCY => "256/48000",
+                *pw::keys::AUDIO_CHANNELS => "1",
+            };
+            // For tests: send the monitor somewhere other than the default output.
+            if let Ok(t) = std::env::var("PHOSPHOR_MIC_MONITOR_TARGET") {
+                props.insert("target.object", t.as_str());
+            }
+            let stream = StreamRc::new(core.clone(), "Phosphor Mic (hear yourself)", props)?;
+            let listener = stream
+                .add_local_listener_with_user_data(MonitorData {
+                    cons: mon_cons.clone(),
+                    scratch: vec![0.0; MAX_BLOCK],
+                })
+                .process(|stream, d| {
+                    // The ring is only ever held this briefly, by this thread.
+                    if let Ok(mut cons) = d.cons.try_lock() {
+                        play_from_ring(stream, &mut cons, &mut d.scratch);
+                    }
+                })
+                .register()?;
+            let fmt = format_params();
+            let mut params = [Pod::from_bytes(&fmt).expect("pod")];
+            stream.connect(
+                spa::utils::Direction::Output,
+                None,
+                StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS,
+                &mut params,
+            )?;
+            *monitor.borrow_mut() = Some(Monitor {
+                stream,
+                _listener: listener,
+            });
+            shared.monitoring.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+    };
+
     // ---- commands from the GUI ----
     let ml = mainloop.clone();
     let cmd_shared = shared.clone();
@@ -521,6 +664,11 @@ fn pw_main(
                 cmd_shared.set_message(format!("Couldn't open that microphone: {e}"));
             }
         }
+        Cmd::SetMonitor(on) => {
+            if let Err(e) = set_monitor(on) {
+                cmd_shared.set_message(format!("Couldn't start listening: {e}"));
+            }
+        }
         Cmd::Quit => ml.quit(),
     });
 
@@ -528,6 +676,9 @@ fn pw_main(
 
     if let Some(c) = capture.borrow_mut().take() {
         let _ = c.stream.disconnect();
+    }
+    if let Some(m) = monitor.borrow_mut().take() {
+        let _ = m.stream.disconnect();
     }
     let _ = output.disconnect();
     Ok(())

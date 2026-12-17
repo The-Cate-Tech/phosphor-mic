@@ -21,7 +21,7 @@
 # docs/DECISIONS.md for why it works this way.
 set -euo pipefail
 
-RUST_MIN="1.92"
+RUST_MIN="1.96"
 DRY=0
 YES=0
 for a in "$@"; do

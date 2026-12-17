@@ -55,7 +55,7 @@ again any time with `sudo dnf config-manager --set-disabled crb`.
 | pkg-config | finding all of the above |
 | gcc / make | the linker and the Makefile |
 
-### 2. Rust 1.92 or newer
+### 2. Rust 1.96 or newer
 
 Distro Rust usually lags. Install the official toolchain for your user:
 
@@ -91,7 +91,7 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
 | `No match for argument: libadwaita-devel` (Rocky) | CRB is off: `sudo dnf config-manager --set-enabled crb` |
 | `package 'libadwaita-1' ... not found` | the libadwaita dev package isn't installed, or is older than 1.5 |
 | `Unable to find libclang` | install `clang` |
-| `rustc 1.xx is not supported` / `requires rustc 1.92` | `rustup update stable` |
+| `rustc 1.xx is not supported` / `requires rustc 1.96` | `rustup update stable` |
 | Builds, but no "Phosphor Mic" device appears | PipeWire isn't your sound server: `pactl info \| grep "Server Name"` should say PipeWire |
 
 ## After changing dependencies

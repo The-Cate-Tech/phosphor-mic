@@ -10,6 +10,7 @@
 //!                                        run the chain on a file (no PipeWire)
 
 mod coach;
+mod denoise;
 mod dsp;
 mod engine;
 mod integrate;
@@ -218,12 +219,14 @@ fn run_headless(st: settings::Settings, record: bool, seconds: Option<f32>) -> E
             eprintln!("\n{msg}");
         }
         let state = *eng.shared.input_state.lock().unwrap();
+        coach.noise_off = eng.shared.params.load().noise <= 0.0;
         let tip = coach.update(&m, 0.5);
         eprint!(
-            "\r{:?} in {} dBFS  out {} dBFS  pops -{:>4.1}  room -{:>4.1}  s -{:>4.1}  lvl -{:>4.1}  {}  {:<60}",
+            "\r{:?} in {} dBFS  out {} dBFS  noise -{:>4.1}  pops -{:>4.1}  room -{:>4.1}  s -{:>4.1}  lvl -{:>4.1}  {}  {:<60}",
             state,
             db_text(m.in_peak),
             db_text(m.out_peak),
+            m.noise_gr_db,
             m.pop_gr_db,
             m.room_gr_db,
             m.s_gr_db,
@@ -262,8 +265,28 @@ fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
         .collect();
 
     let mut dsp = dsp::Processor::new(spec.sample_rate as f32, params);
-    let latency = dsp.latency_samples();
-    mono.extend(std::iter::repeat_n(0.0, latency));
+    let mut latency = dsp.latency_samples();
+    // AI noise removal runs first, as it does live. The model is 48 kHz only.
+    if params.noise > 0.0 && !params.bypass {
+        if spec.sample_rate == denoise::RATE {
+            let mut den = denoise::Denoiser::new().map_err(|e| format!("noise model: {e}"))?;
+            let pad = den.latency();
+            mono.extend(std::iter::repeat_n(0.0, pad));
+            let mut dry = vec![0.0; mono.len()];
+            den.process(&mut mono, &mut dry, params.noise, false);
+            if den.failed() {
+                eprintln!("phosphor-mic: the noise model failed; continuing without it");
+                mono = dry;
+            }
+            latency += pad;
+        } else {
+            eprintln!(
+                "phosphor-mic: skipping AI noise removal: it needs a 48000 Hz file, this one is {} Hz",
+                spec.sample_rate
+            );
+        }
+    }
+    mono.extend(std::iter::repeat_n(0.0, dsp.latency_samples()));
     let mut summary = dsp::BlockStats::default();
     for block in mono.chunks_mut(1024) {
         let st = dsp.process(block);

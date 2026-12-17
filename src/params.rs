@@ -14,6 +14,9 @@ pub struct Params {
     pub input_gain_db: f32,
     /// Low-cut corner for rumble/handling noise, in Hz (40..=160).
     pub rumble_hz: f32,
+    /// AI background-noise removal amount (DeepFilterNet). 0 turns it off;
+    /// any other value adds about 40 ms of delay.
+    pub noise: f32,
     /// Plosive ("P"/"B" pop) suppression amount.
     pub pops: f32,
     /// Room tail / echo reduction amount (downward expansion between words).
@@ -47,6 +50,7 @@ impl Params {
         }
         self.input_gain_db = c(self.input_gain_db, -12.0, 24.0, 0.0);
         self.rumble_hz = c(self.rumble_hz, 40.0, 160.0, 80.0);
+        self.noise = c(self.noise, 0.0, 1.0, 0.0);
         self.pops = c(self.pops, 0.0, 1.0, 0.5);
         self.room = c(self.room, 0.0, 1.0, 0.4);
         self.harsh_s = c(self.harsh_s, 0.0, 1.0, 0.3);
@@ -104,6 +108,7 @@ impl Preset {
         let base = Params {
             input_gain_db: 0.0,
             rumble_hz: 80.0,
+            noise: 0.5,
             pops: 0.5,
             room: 0.4,
             harsh_s: 0.3,
@@ -136,6 +141,7 @@ impl Preset {
             Preset::ShotgunIndoors => Params {
                 input_gain_db: 3.0,
                 rumble_hz: 110.0,
+                noise: 0.7,
                 pops: 0.2,
                 room: 0.8,
                 harsh_s: 0.35,
@@ -144,6 +150,7 @@ impl Preset {
             },
             Preset::Clean => Params {
                 rumble_hz: 40.0,
+                noise: 0.0,
                 pops: 0.0,
                 room: 0.0,
                 harsh_s: 0.0,
@@ -157,7 +164,7 @@ impl Preset {
 /// Lock-free parameter mailbox. The GUI stores, the audio thread loads.
 /// f32 values travel as their bit patterns in `AtomicU32`s.
 pub struct SharedParams {
-    fields: [AtomicU32; 7],
+    fields: [AtomicU32; 8],
     bypass: AtomicBool,
 }
 
@@ -181,6 +188,7 @@ impl SharedParams {
             p.harsh_s,
             p.leveler,
             p.output_gain_db,
+            p.noise,
         ];
         for (slot, v) in self.fields.iter().zip(vals) {
             slot.store(v.to_bits(), Ordering::Relaxed);
@@ -198,6 +206,7 @@ impl SharedParams {
             harsh_s: f(4),
             leveler: f(5),
             output_gain_db: f(6),
+            noise: f(7),
             bypass: self.bypass.load(Ordering::Relaxed),
         }
     }
@@ -211,6 +220,7 @@ impl SharedParams {
 pub struct Meters {
     pub in_peak: AtomicU32,
     pub out_peak: AtomicU32,
+    pub noise_gr_db: AtomicU32,
     pub pop_gr_db: AtomicU32,
     pub room_gr_db: AtomicU32,
     pub s_gr_db: AtomicU32,
@@ -229,6 +239,7 @@ impl Meters {
         };
         mx(&self.in_peak, s.in_peak);
         mx(&self.out_peak, s.out_peak);
+        mx(&self.noise_gr_db, s.noise_gr_db);
         mx(&self.pop_gr_db, s.pop_gr_db);
         mx(&self.room_gr_db, s.room_gr_db);
         mx(&self.s_gr_db, s.s_gr_db);
@@ -247,6 +258,7 @@ impl Meters {
         MeterSnapshot {
             in_peak: t(&self.in_peak),
             out_peak: t(&self.out_peak),
+            noise_gr_db: t(&self.noise_gr_db),
             pop_gr_db: t(&self.pop_gr_db),
             room_gr_db: t(&self.room_gr_db),
             s_gr_db: t(&self.s_gr_db),
@@ -262,6 +274,7 @@ impl Meters {
 pub struct MeterSnapshot {
     pub in_peak: f32,
     pub out_peak: f32,
+    pub noise_gr_db: f32,
     pub pop_gr_db: f32,
     pub room_gr_db: f32,
     pub s_gr_db: f32,

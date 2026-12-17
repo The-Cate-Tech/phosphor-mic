@@ -26,6 +26,7 @@ const POLL_MS: u64 = 50;
 enum Knob {
     InputGain,
     Rumble,
+    Noise,
     Pops,
     Room,
     HarshS,
@@ -38,6 +39,7 @@ impl Knob {
         (match self {
             Knob::InputGain => p.input_gain_db,
             Knob::Rumble => p.rumble_hz,
+            Knob::Noise => p.noise * 100.0,
             Knob::Pops => p.pops * 100.0,
             Knob::Room => p.room * 100.0,
             Knob::HarshS => p.harsh_s * 100.0,
@@ -51,6 +53,7 @@ impl Knob {
         match self {
             Knob::InputGain => p.input_gain_db = v,
             Knob::Rumble => p.rumble_hz = v,
+            Knob::Noise => p.noise = v / 100.0,
             Knob::Pops => p.pops = v / 100.0,
             Knob::Room => p.room = v / 100.0,
             Knob::HarshS => p.harsh_s = v / 100.0,
@@ -189,9 +192,11 @@ struct Ui {
     preset_model: gtk::StringList,
     preset_entries: RefCell<Vec<PresetEntry>>,
     processing_row: adw::SwitchRow,
+    monitor_row: adw::SwitchRow,
+    monitor_mismatch: Cell<u32>,
     status_row: adw::ActionRow,
     coach_row: adw::ActionRow,
-    coach_icon: gtk::Image,
+    coach_icon: gtk::Label,
     coach: RefCell<Coach>,
     in_meter: Meter,
     out_meter: Meter,
@@ -393,7 +398,10 @@ fn build(app: &adw::Application) {
         .subtitle("What apps hear")
         .build();
     out_row.add_suffix(&out_box);
-    let coach_icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
+    // A colored dot, not a themed icon: status icons like "emblem-ok" are
+    // missing from several icon themes and would show as a broken image.
+    let coach_icon = gtk::Label::new(Some("●"));
+    coach_icon.add_css_class("success");
     let coach_row = adw::ActionRow::builder()
         .title("Listening…")
         .title_lines(3)
@@ -410,6 +418,13 @@ fn build(app: &adw::Application) {
         .build();
     let mut knobs = Vec::new();
     for (title, sub, knob, range, act) in [
+        (
+            "Background noise",
+            "AI removal of fans, hiss, keyboards and traffic. Adds a 40 ms delay.",
+            Knob::Noise,
+            (0.0, 100.0, 1.0),
+            true,
+        ),
         (
             "Pops",
             "“P” and “B” bursts. A pop filter beats this.",
@@ -471,13 +486,21 @@ fn build(app: &adw::Application) {
         knobs.push(w);
     }
 
-    let ab_group = adw::PreferencesGroup::new();
+    // ------------------------------------------------------------ listen --
+    // Right under the meters: hearing the result is how you tune it.
+    let listen_group = adw::PreferencesGroup::builder().title("Listen").build();
+    let monitor_row = adw::SwitchRow::builder()
+        .title("Hear yourself")
+        .subtitle("Plays the result in your headphones. Not speakers: they would feed back.")
+        .subtitle_lines(2)
+        .build();
     let processing_row = adw::SwitchRow::builder()
         .title("Processing")
-        .subtitle("Turn off to hear the raw mic for comparison")
+        .subtitle("Turn off to compare with the raw mic")
         .active(true)
         .build();
-    ab_group.add(&processing_row);
+    listen_group.add(&monitor_row);
+    listen_group.add(&processing_row);
 
     let footer = gtk::Label::builder()
         .label(format!(
@@ -498,9 +521,9 @@ fn build(app: &adw::Application) {
     for w in [
         mic_group.upcast_ref::<gtk::Widget>(),
         lv_group.upcast_ref(),
+        listen_group.upcast_ref(),
         fix_group.upcast_ref(),
         gain_group.upcast_ref(),
-        ab_group.upcast_ref(),
         footer.upcast_ref(),
     ] {
         page.append(w);
@@ -548,6 +571,8 @@ fn build(app: &adw::Application) {
         preset_model,
         preset_entries: RefCell::new(Vec::new()),
         processing_row,
+        monitor_row,
+        monitor_mismatch: Cell::new(0),
         status_row,
         coach_row,
         coach_icon,
@@ -671,6 +696,15 @@ impl Ui {
             ui.settings.borrow_mut().input = name.clone();
             ui.dirty.set(true);
             ui.engine(|e| e.set_input(name));
+        });
+
+        let ui = self.clone();
+        self.monitor_row.connect_active_notify(move |row| {
+            if ui.updating.get() {
+                return;
+            }
+            let on = row.is_active();
+            ui.engine(|e| e.set_monitor(on));
         });
 
         let ui = self.clone();
@@ -822,12 +856,22 @@ impl Ui {
                 None,
             );
             d.add_legal_section(
+                "DeepFilterNet3 (AI noise removal)",
+                Some("© Hendrik Schröter"),
+                gtk::License::Custom,
+                Some(
+                    "The noise-removal model and its code are licensed MIT or Apache-2.0. \
+                     It runs on this computer with the tract engine (Sonos, MIT or \
+                     Apache-2.0); no audio is sent anywhere.",
+                ),
+            );
+            d.add_legal_section(
                 "Rust crates",
                 None,
                 gtk::License::Custom,
                 Some(
-                    "About 70 Rust crates are compiled in, under MIT, Apache-2.0, ISC, \
-                     BSD-3-Clause, Unicode-3.0 and MPL-2.0 licenses, all compatible \
+                    "About 160 Rust crates are compiled in, under MIT, Apache-2.0, ISC, \
+                     BSD, Zlib, CC0, Unicode-3.0 and MPL-2.0 licenses, all compatible \
                      with GPL-3.0. Each is listed with its license in THIRD-PARTY.md.",
                 ),
             );
@@ -934,6 +978,7 @@ impl Ui {
         self.in_meter.update(m.in_peak);
         self.out_meter.update(m.out_peak);
         let gr = |k: Knob| match k {
+            Knob::Noise => m.noise_gr_db,
             Knob::Pops => m.pop_gr_db,
             Knob::Room => m.room_gr_db,
             Knob::HarshS => m.s_gr_db,
@@ -953,15 +998,22 @@ impl Ui {
         }
 
         // Coach
-        let tip = self.coach.borrow_mut().update(&m, POLL_MS as f32 / 1000.0);
+        let (noise_off, denoise_ok) = (
+            self.settings.borrow().params.noise <= 0.0,
+            self.engine(|e| e.shared.denoise_available.load(Ordering::Relaxed))
+                .unwrap_or(false),
+        );
+        // No model, no slider (it loads in a moment at startup).
+        if let Some(k) = self.knobs.iter().find(|k| k.knob == Knob::Noise) {
+            k.scale.set_sensitive(denoise_ok);
+        }
+        let tip = {
+            let mut coach = self.coach.borrow_mut();
+            coach.noise_off = noise_off && denoise_ok;
+            coach.update(&m, POLL_MS as f32 / 1000.0)
+        };
         if self.coach_row.title() != tip.text {
             self.coach_row.set_title(tip.text);
-            self.coach_icon.set_icon_name(Some(match tip.level {
-                Level::Good => "emblem-ok-symbolic",
-                Level::Info => "dialog-information-symbolic",
-                Level::Warn => "dialog-warning-symbolic",
-                Level::Bad => "dialog-error-symbolic",
-            }));
             for c in ["success", "accent", "warning", "error"] {
                 self.coach_icon.remove_css_class(c);
             }
@@ -997,6 +1049,24 @@ impl Ui {
             }
         } else if self.banner.is_revealed() {
             self.banner.set_revealed(false);
+        }
+
+        // "Hear yourself" follows what the engine managed to do.
+        if let Some(on) = self.engine(|e| e.shared.monitoring.load(Ordering::Relaxed)) {
+            let asked = self.monitor_row.is_active();
+            if asked != on {
+                let n = self.monitor_mismatch.get() + 1;
+                self.monitor_mismatch.set(n);
+                if n > 20 {
+                    // A second without the stream coming up: it failed.
+                    self.updating.set(true);
+                    self.monitor_row.set_active(on);
+                    self.updating.set(false);
+                    self.monitor_mismatch.set(0);
+                }
+            } else {
+                self.monitor_mismatch.set(0);
+            }
         }
 
         // Messages & recording state
