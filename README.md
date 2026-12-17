@@ -69,21 +69,27 @@ Or install a `phosphor-mic.flatpak` bundle from Releases:
 
 ### AppImage
 
-Download `Phosphor-Mic-<version>-x86_64.AppImage` from Releases, then:
-
 ```bash
-chmod +x Phosphor-Mic-*.AppImage
-./Phosphor-Mic-*.AppImage
+mkdir -p ~/Applications && cd ~/Applications
+curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.1.0-x86_64.AppImage
+chmod +x Phosphor-Mic-0.1.0-x86_64.AppImage
+./Phosphor-Mic-0.1.0-x86_64.AppImage
 ```
 
-The AppImage bundles GTK 4 and libadwaita but uses your system's PipeWire. It
-needs glibc 2.39+ (Rocky/RHEL 10, Debian 13, Fedora 40+, Arch).
+Or download it from the [Releases page](https://github.com/The-Cate-Tech/phosphor-mic/releases),
+make it executable (file Properties → *Allow executing as program*) and open it.
 
-An AppImage doesn't add itself to your app menu or dash, and until it's there
-your taskbar shows a generic icon. Phosphor Mic shows an *Add to Menu* banner
-until you do (a launcher and icons in `~/.local/share`, nothing else). Put the AppImage where it will live first,
-e.g. `~/Applications`; if you move it later, just open it once from the new
-place and the launcher follows. *Menu → Remove from Applications Menu* undoes it.
+The first time it runs, Phosphor Mic adds itself to your applications menu with
+its icon (a launcher and icons in `~/.local/share`, nothing else) and offers
+**Undo**. After that, open it from your app drawer. Keep the AppImage where you
+put it; if you move it, open it once from the new place and the menu entry
+follows. *Menu → Remove from Applications Menu* takes it out again.
+
+It bundles GTK 4 and libadwaita and uses your system's PipeWire. It needs glibc
+2.39+ (Rocky/RHEL 10, Debian 13, Ubuntu 24.04, Fedora 40+, Arch). If it won't
+start and says no `fusermount` was found, install FUSE (`sudo dnf install fuse3`
+on Rocky/Fedora, `sudo apt install fuse3` on Debian/Ubuntu), or run it once with
+`--appimage-extract-and-run`.
 
 ### Native build
 

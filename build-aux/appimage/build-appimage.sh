@@ -72,6 +72,11 @@ linuxdeploy \
     --plugin gtk \
     --exclude-library 'libpipewire-0.3.so*'
 
+# The AppImage's own icon (.DirIcon), shown for the file itself by file
+# managers and AppImage tools: a 256 px PNG, which more of them read than SVG.
+rm -f "$APPDIR/.DirIcon"
+cp "$ROOT/data/icons/hicolor/256x256/apps/$ID.png" "$APPDIR/.DirIcon"
+
 # Step 2: license notices for everything bundled (see THIRD-PARTY.md).
 install -Dm644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/phosphor-mic/LICENSE"
 install -Dm644 "$ROOT/THIRD-PARTY.md" "$APPDIR/usr/share/licenses/phosphor-mic/THIRD-PARTY.md"

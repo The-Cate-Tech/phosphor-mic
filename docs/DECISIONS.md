@@ -256,7 +256,7 @@ same take.
   The dialog opens with the name field focused and Save greyed out until
   there's a name (found in testing: typing went nowhere at first).
 
-### D-26 · The AppImage adds itself to the app menu (when asked)
+### D-26 · The AppImage adds itself to the app menu (when asked; see D-29)
 **Problem (Dennis):** after running the AppImage, there was no Phosphor Mic
 in the dash. That's how AppImages work: a single file never registers itself
 with the desktop.
@@ -328,6 +328,21 @@ running it through its own `AppRun`: correct `WM_CLASS`, dark Phosphor Modern
 look, icons drawn, readable banner, and *Add to Menu* wrote the launcher (with
 `StartupWMClass`) and all seven icon files.
 **Lesson:** test the AppImage through `AppRun`, never just the binary inside it.
+
+### D-29 · The AppImage adds itself to the menu on first run
+**Reverses D-26's "ask first" (Dennis).** Even with the banner fixed (D-28),
+Dennis's launcher was only installed when he ran the same steps by hand. People
+who download an AppImage expect it to appear in their app drawer, and anyone
+who misses one banner is left launching it from a terminal.
+**Now:** the first time it runs as an AppImage, Phosphor Mic installs its
+launcher and icons into `~/.local/share` and says so in a notice with an
+**Undo** button. *Menu → Remove from Applications Menu* also undoes it, and
+after either, it never adds itself again unless the user picks *Add to
+Applications Menu*. Every later run refreshes the launcher and icons, so moving
+or updating the AppImage keeps the menu entry working. The banner remains only
+as a fallback when writing to `~/.local/share` fails.
+Still home-folder only: no root, nothing system-wide, and only files carrying
+Phosphor Mic's own marker line are ever rewritten or removed.
 
 ---
 

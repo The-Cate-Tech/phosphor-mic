@@ -20,6 +20,12 @@ Phosphor Mic.
 | PipeWire client library (libpipewire-0.3) | MIT | your distro | **your distro (never bundled)** | GNOME runtime |
 | glibc | LGPL-2.1-or-later | your distro | your distro | runtime |
 
+**AppImage runtime:** the small program at the start of the AppImage file that
+mounts it comes from the AppImage project's type2-runtime (MIT) and contains a
+statically linked libfuse (LGPL-2.1) and squashfuse (BSD-2-Clause). Their notices
+are embedded in the runtime itself; their source is at
+https://github.com/AppImage/type2-runtime.
+
 **AppImage:** the libraries marked *bundled* are copied, unmodified, from the
 build machine's distro packages and linked dynamically, which LGPL-2.1 allows.
 The build script writes `usr/share/licenses/` and `BUNDLED-LIBRARIES.txt` into

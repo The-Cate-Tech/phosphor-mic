@@ -1288,20 +1288,42 @@ impl Ui {
 
     // ----------------------------------------------- AppImage launcher --
 
-    /// Keep an existing launcher pointing at this AppImage if it moved, and
-    /// show the "Add to Menu" banner while there isn't one.
+    /// AppImage only: make sure Phosphor Mic is in the applications menu.
+    /// The first run adds the launcher and icons automatically (D-29); later
+    /// runs keep them pointing at this file and up to date. If the user removed
+    /// them on purpose, leave it alone (the banner stays hidden too).
     fn check_integration(self: &Rc<Self>) {
         let Some(me) = integrate::appimage_path() else {
             return;
         };
-        if let Some(p) = integrate::integrated_path() {
-            // Rewrite even when the path matches, so an older launcher picks
-            // up new icon sizes after an update.
-            if integrate::integrate(&me).is_ok() && p != me {
-                self.toasts.add_toast(adw::Toast::new(
-                    "Updated your applications menu to this copy of Phosphor Mic",
-                ));
+        let declined = self.settings.borrow().appimage_menu_declined;
+        match integrate::integrated_path() {
+            Some(p) => {
+                // Rewrite even when the path matches, so an update brings its
+                // own icons and launcher fields.
+                if integrate::integrate(&me).is_ok() && p != me {
+                    self.toasts.add_toast(adw::Toast::new(
+                        "Updated your applications menu to this copy of Phosphor Mic",
+                    ));
+                }
             }
+            None if !declined => match integrate::integrate(&me) {
+                Ok(()) => {
+                    let t = adw::Toast::builder()
+                        .title("Added Phosphor Mic to your applications menu")
+                        .button_label("Undo")
+                        .timeout(8)
+                        .build();
+                    let app = self.app.clone();
+                    t.connect_button_clicked(move |_| {
+                        app.activate_action("unintegrate", None);
+                    });
+                    self.toasts.add_toast(t);
+                }
+                // Couldn't write to ~/.local/share: the banner below offers a retry.
+                Err(e) => eprintln!("phosphor-mic: couldn't add launcher: {e}"),
+            },
+            None => {}
         }
         self.update_actions(false);
     }
