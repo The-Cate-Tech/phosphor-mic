@@ -1,67 +1,37 @@
-name: Release
+# Releases: GitHub only makes an empty DRAFT.
+#
+# Every release file (AppImage, RPM, Flatpak, tarballs, SHA256SUMS) is built
+# and tested on Rocky Linux (Petra) and uploaded to this draft, then the
+# draft is published by hand. GitHub never builds release files itself, so
+# the files people download are exactly the ones that were tested, and the
+# checksums always match.
+name: Draft release
 
-# Push a tag like v0.1.0 to build the AppImage and Flatpak bundle and attach
-# both to a GitHub release.
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
+    tags: ['v*']
 
 permissions:
   contents: write
 
 jobs:
-  appimage:
+  draft:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: System libraries
-        run: |
-          # deb-src lets the build fetch the bundled libraries' source code.
-          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libpipewire-0.3-dev \
-            clang pkg-config wget file librsvg2-dev dpkg-dev
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: bash build-aux/appimage/build-appimage.sh
+      - name: Create an empty draft (files come from Petra)
         env:
-          WITH_SOURCES: "1"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: appimage
-          path: |
-            build-aux/appimage/*.AppImage
-            build-aux/appimage/phosphor-mic-bundled-sources-*.tar
-
-  flatpak:
-    runs-on: ubuntu-24.04
-    container:
-      # Freedesktop image: GNOME 50 SDK gets a fresh install. Updating the
-      # preinstalled SDK in the gnome-50 image failed with "Invalid cross-device
-      # link" (overlay filesystem), see DECISIONS.md D-22.
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v4
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          bundle: phosphor-mic.flatpak
-          manifest-path: build-aux/flatpak/io.github.the_cate_tech.PhosphorMic.yml
-          cache-key: flatpak-builder-${{ github.sha }}
-
-  publish:
-    # The AppImage is the main download: publish it even if the Flatpak job
-    # fails, so a tag never ends up as a release with nothing attached.
-    if: always() && startsWith(github.ref, 'refs/tags/') && needs.appimage.result == 'success'
-    needs: [appimage, flatpak]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving it alone."
+            exit 0
+          fi
+          notes=""
+          if [ -f CHANGELOG.md ]; then
+            notes=$(awk -v v="${TAG#v}" '/^## /{p = index($0, v) > 0; next} p' CHANGELOG.md)
+          fi
+          [ -n "$notes" ] || notes="Release $TAG. Files are built and tested on Rocky Linux, then attached here."
+          gh release create "$TAG" --draft --verify-tag --title "$REPO_NAME $TAG" --notes "$notes"
