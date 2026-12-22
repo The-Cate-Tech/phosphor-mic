@@ -151,25 +151,14 @@ mic ──► capture stream ──► [AI noise removal → gain → rumble →
 
 ## Roadmap
 
-* **Calibration wizard**: 10 s of speech plus a clap → measured gain, pops and room decay → settings, plus what to fix physically.
-* **Echo removal that works inside words**: no open real-time model does this
-  yet (see DECISIONS.md D-30); to be added when one exists under a compatible license.
-* **Offline repair** mode with heavier models (GPU via ONNX Runtime) for recordings.
-* Stereo/multichannel interfaces: choose which input channel is the mic.
-* Autostart on login, tray icon.
-* Flathub submission (needs vendored crates; see below).
-
-### Publishing to Flathub
-
-Flathub builds without network access. Generate `cargo-sources.json` with
-[flatpak-cargo-generator](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo),
-add it as a source, drop `--share=network`, and build with `cargo --offline`.
+What comes next, and why each item waits: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Notes and decisions
 
 Every design decision, with its reasons and what was rejected, is in
 [docs/DECISIONS.md](docs/DECISIONS.md), including what has and hasn't been
-verified for each version.
+verified for each version. Licensing in one place: [docs/LICENSING.md](docs/LICENSING.md).
+Tests and the by-hand release check: [docs/TESTING.md](docs/TESTING.md).
 
 ## License
 
