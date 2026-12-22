@@ -223,6 +223,14 @@ plain SVG (no filters, no patterns), like Phosphor's, so every desktop draws it
 the same. It replaces the earlier CRT-microphone icon drawn for 0.1.0, which
 was never released.
 
+### D-23b · New icon: a microphone with "Mic" (replaces D-23's "Pm" CRT)
+**Decision (Dennis, 2026-12-21).** Use a black microphone silhouette on the
+Phosphor Modern dark tile, with light-grey accents on the grille mesh and the
+joints (collar, yoke pivots, base), and "Mic" in phosphor green across the
+middle. This matches the suite's newer icons (Photo, Network). It is still
+plain SVG: the glow is drawn with layered strokes, not filters. The same files
+in `data/icons/hicolor` serve the AppImage, the Flatpak and `make install`.
+
 ### D-24 · AppImage tested end to end
 The AppImage that GitHub built (run 49164904383) was downloaded to the
 workstation, then extracted and run in the development sandbox (Ubuntu 24.04,

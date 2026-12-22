@@ -40,7 +40,7 @@
     <control>touch</control>
   </supports>
   <releases>
-    <release version="0.1.0" date="2026-12-13">
+    <release version="0.1.0" date="2026-12-21">
       <description>
         <p>First release: virtual mic, five fixes, meters, coach, A/B and recording.</p>
       </description>

@@ -1,94 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <title>Phosphor Mic</title>
-  <!-- Phosphor Mic's icon: Phosphor's green-phosphor CRT and amber power light
-       (from The-Cate-Tech/phosphor data/phosphor.svg), showing "Pm".
+  <!-- Phosphor Mic's icon: the Phosphor Modern dark tile with a black microphone
+       silhouette, light-grey accents on its grille mesh and joints, and "Mic" in
+       phosphor green across the middle.
        Copyright (C) 2026 Dennis Walter Godowsky. See TRADEMARKS.md.
        Plain SVG (no filters, no patterns) so Qt, KDE, GNOME and browsers draw it alike. -->
   <defs>
-    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3a352b"/>
-      <stop offset="0.55" stop-color="#24211b"/>
-      <stop offset="1" stop-color="#15130f"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1e27"/>
+      <stop offset="1" stop-color="#0b0d10"/>
     </linearGradient>
-    <radialGradient id="tube" cx="0.5" cy="0.45" r="0.72">
-      <stop offset="0" stop-color="#0d2416"/>
-      <stop offset="0.7" stop-color="#07130c"/>
-      <stop offset="1" stop-color="#030805"/>
-    </radialGradient>
-    <radialGradient id="sheen" cx="0.3" cy="0.18" r="0.55">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="led" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#ffb84a" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#ffb84a" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="glass"><rect x="30" y="28" width="196" height="178" rx="38"/></clipPath>
+    <clipPath id="grille"><rect x="78" y="22" width="100" height="128" rx="50"/></clipPath>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bezel)"/>
-  <rect x="9.5" y="9.5" width="237" height="237" rx="50.5" fill="none" stroke="#5a5243" stroke-opacity="0.6" stroke-width="2"/>
-  <rect x="26" y="24" width="204" height="186" rx="42" fill="#0a0907"/>
-  <rect x="30" y="28" width="196" height="178" rx="38" fill="url(#tube)"/>
-  <g clip-path="url(#glass)">
-  <path d="M54 170 V76 H90 A28 28 0 0 1 90 132 H54" fill="none" stroke="#33ff8a" stroke-width="42" stroke-opacity="0.06" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M54 170 V76 H90 A28 28 0 0 1 90 132 H54" fill="none" stroke="#33ff8a" stroke-width="35" stroke-opacity="0.09" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M54 170 V76 H90 A28 28 0 0 1 90 132 H54" fill="none" stroke="#33ff8a" stroke-width="30" stroke-opacity="0.14" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M54 170 V76 H90 A28 28 0 0 1 90 132 H54" fill="none" stroke="#33ff8a" stroke-width="22" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M54 170 V76 H90 A28 28 0 0 1 90 132 H54" fill="none" stroke="#b8f5c8" stroke-width="5" stroke-opacity="0.35" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M140 170 V116 M140 134 A17 17 0 0 1 172 134 V170 M172 134 A16 16 0 0 1 204 134 V170" fill="none" stroke="#33ff8a" stroke-width="35" stroke-opacity="0.06" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M140 170 V116 M140 134 A17 17 0 0 1 172 134 V170 M172 134 A16 16 0 0 1 204 134 V170" fill="none" stroke="#33ff8a" stroke-width="30" stroke-opacity="0.09" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M140 170 V116 M140 134 A17 17 0 0 1 172 134 V170 M172 134 A16 16 0 0 1 204 134 V170" fill="none" stroke="#33ff8a" stroke-width="25" stroke-opacity="0.14" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M140 170 V116 M140 134 A17 17 0 0 1 172 134 V170 M172 134 A16 16 0 0 1 204 134 V170" fill="none" stroke="#33ff8a" stroke-width="19" stroke-linejoin="round" stroke-linecap="butt"/>
-  <path d="M140 170 V116 M140 134 A17 17 0 0 1 172 134 V170 M172 134 A16 16 0 0 1 204 134 V170" fill="none" stroke="#b8f5c8" stroke-width="4" stroke-opacity="0.35" stroke-linejoin="round" stroke-linecap="butt"/>
-  <g fill="#000000" fill-opacity="0.22">
-    <rect x="30" y="31" width="196" height="1.6"/>
-    <rect x="30" y="35" width="196" height="1.6"/>
-    <rect x="30" y="39" width="196" height="1.6"/>
-    <rect x="30" y="43" width="196" height="1.6"/>
-    <rect x="30" y="47" width="196" height="1.6"/>
-    <rect x="30" y="51" width="196" height="1.6"/>
-    <rect x="30" y="55" width="196" height="1.6"/>
-    <rect x="30" y="59" width="196" height="1.6"/>
-    <rect x="30" y="63" width="196" height="1.6"/>
-    <rect x="30" y="67" width="196" height="1.6"/>
-    <rect x="30" y="71" width="196" height="1.6"/>
-    <rect x="30" y="75" width="196" height="1.6"/>
-    <rect x="30" y="79" width="196" height="1.6"/>
-    <rect x="30" y="83" width="196" height="1.6"/>
-    <rect x="30" y="87" width="196" height="1.6"/>
-    <rect x="30" y="91" width="196" height="1.6"/>
-    <rect x="30" y="95" width="196" height="1.6"/>
-    <rect x="30" y="99" width="196" height="1.6"/>
-    <rect x="30" y="103" width="196" height="1.6"/>
-    <rect x="30" y="107" width="196" height="1.6"/>
-    <rect x="30" y="111" width="196" height="1.6"/>
-    <rect x="30" y="115" width="196" height="1.6"/>
-    <rect x="30" y="119" width="196" height="1.6"/>
-    <rect x="30" y="123" width="196" height="1.6"/>
-    <rect x="30" y="127" width="196" height="1.6"/>
-    <rect x="30" y="131" width="196" height="1.6"/>
-    <rect x="30" y="135" width="196" height="1.6"/>
-    <rect x="30" y="139" width="196" height="1.6"/>
-    <rect x="30" y="143" width="196" height="1.6"/>
-    <rect x="30" y="147" width="196" height="1.6"/>
-    <rect x="30" y="151" width="196" height="1.6"/>
-    <rect x="30" y="155" width="196" height="1.6"/>
-    <rect x="30" y="159" width="196" height="1.6"/>
-    <rect x="30" y="163" width="196" height="1.6"/>
-    <rect x="30" y="167" width="196" height="1.6"/>
-    <rect x="30" y="171" width="196" height="1.6"/>
-    <rect x="30" y="175" width="196" height="1.6"/>
-    <rect x="30" y="179" width="196" height="1.6"/>
-    <rect x="30" y="183" width="196" height="1.6"/>
-    <rect x="30" y="187" width="196" height="1.6"/>
-    <rect x="30" y="191" width="196" height="1.6"/>
-    <rect x="30" y="195" width="196" height="1.6"/>
-    <rect x="30" y="199" width="196" height="1.6"/>
-    <rect x="30" y="203" width="196" height="1.6"/>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#tile)"/>
+
+  <!-- stand: yoke, stem, base -->
+  <path d="M62 120 V138 Q62 190 128 190 Q194 190 194 138 V120" fill="none" stroke="#050608" stroke-width="12" stroke-linecap="round"/>
+  <path d="M62 120 V138 Q62 190 128 190 Q194 190 194 138 V120" fill="none" stroke="#c9ced8" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+  <rect x="120" y="188" width="16" height="30" fill="#050608"/>
+  <rect x="86" y="214" width="84" height="14" rx="7" fill="#050608" stroke="#c9ced8" stroke-width="2" stroke-opacity="0.6"/>
+  <!-- yoke pivots (joints) -->
+  <circle cx="62" cy="124" r="7" fill="#050608" stroke="#c9ced8" stroke-width="2.5"/>
+  <circle cx="194" cy="124" r="7" fill="#050608" stroke="#c9ced8" stroke-width="2.5"/>
+
+  <!-- capsule: black silhouette with grey mesh -->
+  <rect x="78" y="22" width="100" height="128" rx="50" fill="#050608"/>
+  <g clip-path="url(#grille)" stroke="#c9ced8" stroke-width="1.6" opacity="0.5">
+    <path d="M70 30 H186 M70 42 H186 M70 54 H186 M70 66 H186 M70 78 H186 M70 90 H186 M70 102 H186 M70 114 H186 M70 126 H186 M70 138 H186"/>
+    <path d="M90 14 V158 M102 14 V158 M114 14 V158 M126 14 V158 M138 14 V158 M150 14 V158 M162 14 V158 M174 14 V158"/>
   </g>
-  <rect x="30" y="28" width="196" height="178" fill="url(#sheen)"/>
+  <rect x="78" y="22" width="100" height="128" rx="50" fill="none" stroke="#c9ced8" stroke-width="2.5"/>
+  <!-- collar joint between grille and body -->
+  <rect x="84" y="146" width="88" height="10" rx="3" fill="#050608" stroke="#c9ced8" stroke-width="2.5"/>
+  <path d="M96 156 L104 182 H152 L160 156 Z" fill="#050608" stroke="#c9ced8" stroke-width="2" stroke-opacity="0.6" stroke-linejoin="round"/>
+
+  <!-- "Mic": dark band across the grille, letters with a layered-stroke glow -->
+  <rect x="74" y="66" width="108" height="46" rx="8" fill="#0b0d10" stroke="#262b35" stroke-width="2"/>
+  <g font-family="Inter, 'Noto Sans', 'DejaVu Sans', sans-serif" font-weight="700" font-size="40" text-anchor="middle">
+    <text x="128" y="103" fill="none" stroke="#33ff8a" stroke-width="7" stroke-opacity="0.12" stroke-linejoin="round">Mic</text>
+    <text x="128" y="103" fill="none" stroke="#33ff8a" stroke-width="3.5" stroke-opacity="0.25" stroke-linejoin="round">Mic</text>
+    <text x="128" y="103" fill="#33ff8a">Mic</text>
   </g>
-  <circle cx="206" cy="229" r="13" fill="url(#led)"/>
-  <circle cx="206" cy="229" r="5.5" fill="#ffb84a"/>
-  <circle cx="204.5" cy="227.5" r="1.8" fill="#fff3d6" fill-opacity="0.8"/>
 </svg>
