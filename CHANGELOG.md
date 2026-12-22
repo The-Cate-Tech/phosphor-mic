@@ -26,7 +26,7 @@ audio ever leaves your machine.
 
 **Downloads**
 - **AppImage**: one file; on first run it adds itself to your app menu (with Undo). Needs glibc 2.39+ (Rocky/RHEL 10, Fedora 40+, Debian 13, Ubuntu 24.04, Arch).
-- **Flatpak**: `flatpak install --user phosphor-mic.flatpak` (needs the GNOME 50 runtime from Flathub).
+- **Flatpak**: `flatpak install --user phosphor-mic-0.1.0.flatpak` (needs the GNOME 50 runtime from Flathub).
 - Source tarball. Build it natively with `make && sudo make install`.
 
 **Honest limits**: distance and a pop filter beat any slider. The DSP has been tested on synthetic speech and rooms; real voices and rooms come next.
