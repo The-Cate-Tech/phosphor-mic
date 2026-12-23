@@ -231,6 +231,17 @@ middle. This matches the suite's newer icons (Photo, Network). It is still
 plain SVG: the glow is drawn with layered strokes, not filters. The same files
 in `data/icons/hicolor` serve the AppImage, the Flatpak and `make install`.
 
+### D-23c · An RPM for Rocky/RHEL 10+ and Fedora (0.1.1)
+**Decision (Dennis, 2026-12-23).** Every Phosphor app ships as an RPM in the
+Phosphor dnf repository, so it installs and updates through GNOME Software.
+`build-aux/rpm/phosphor-mic.spec` builds offline from the vendored tarball. At
+run time it needs only GTK 4, libadwaita and PipeWire, all in BaseOS/AppStream.
+CRB is needed only to build (pipewire-devel, libadwaita-devel). The listing meets
+the suite's store standards (phosphor-packages STANDARDS.md): summary "Clean up
+your voice in real time", a real screenshot taken on Rocky 10.3 in GNOME 49 with a
+live input (docs/screenshots/main.png), brand colours, and developer "Dennis
+Godowsky (Cate-Tech)".
+
 ### D-24 · AppImage tested end to end
 The AppImage that GitHub built (run 49164904383) was downloaded to the
 workstation, then extracted and run in the development sandbox (Ubuntu 24.04,

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.1 (2026-12-23)
+
+Phosphor Mic now comes as an **RPM** for Rocky/RHEL 10 and Fedora. It is in the
+Phosphor repository, so it installs and updates from GNOME Software and `dnf`:
+
+    sudo dnf install https://the-cate-tech.github.io/phosphor-packages/phosphor-repo.rpm
+    sudo dnf install phosphor-mic
+
+- Everything the RPM needs is in BaseOS and AppStream: GTK 4, libadwaita and
+  PipeWire from your system. Tested on a clean Rocky 10.3: installed, started in
+  GNOME 49 and tuned a live microphone.
+- A fuller store listing with a real screenshot, so GNOME Software shows what it does.
+- New icon: a microphone with light-grey mesh and "Mic" in phosphor green.
+
+**Downloads**
+- **RPM** for Rocky/RHEL 10+ and Fedora, plus the source RPM.
+- **AppImage**: one file for most distros (glibc 2.39+).
+- **Flatpak**: `flatpak install --user phosphor-mic-0.1.1.flatpak` (needs the GNOME 50 runtime from Flathub).
+- Source tarballs (plain, and vendored for offline builds).
+
 ## 0.1.0 (2026-12-21, first release)
 
 A problem-first microphone tuner for Linux. It adds a **"Phosphor Mic"**

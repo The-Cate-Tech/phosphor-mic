@@ -60,6 +60,21 @@ Software can't make a bad source sound good. The order of impact is:
 
 ## Install
 
+### Rocky/RHEL 10+ and Fedora: GNOME Software or dnf (recommended)
+
+Add the Phosphor repository once. After that Phosphor Mic shows up in GNOME
+Software (search "phosphor"), and updates arrive with your normal system updates.
+
+```bash
+sudo dnf install https://the-cate-tech.github.io/phosphor-packages/phosphor-repo.rpm
+sudo dnf install phosphor-mic
+```
+
+The RPM is also attached to each release. Everything it needs is in BaseOS and
+AppStream, so no extra repositories are required. If you used the AppImage
+before, choose *Menu → Remove from Applications Menu* in it first, so you don't
+get two launchers.
+
 ### Flatpak
 
 ```bash
@@ -77,9 +92,9 @@ Or install a `phosphor-mic.flatpak` bundle from Releases:
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.1.0-x86_64.AppImage
-chmod +x Phosphor-Mic-0.1.0-x86_64.AppImage
-./Phosphor-Mic-0.1.0-x86_64.AppImage
+curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.1.1-x86_64.AppImage
+chmod +x Phosphor-Mic-0.1.1-x86_64.AppImage
+./Phosphor-Mic-0.1.1-x86_64.AppImage
 ```
 
 Or download it from the [Releases page](https://github.com/The-Cate-Tech/phosphor-mic/releases),
