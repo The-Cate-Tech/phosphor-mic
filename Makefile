@@ -7,16 +7,18 @@
 #   sudo make uninstall
 
 PREFIX ?= /usr/local
+# The packages build offline from the vendored tarball: "--frozen --offline".
+CARGO_FLAGS ?= --locked
 ID     := io.github.the_cate_tech.PhosphorMic
 BIN    := target/release/phosphor-mic
 ICON_SIZES := 32 48 64 128 256 512
 
-.PHONY: all deps test licenses install uninstall appimage flatpak clean
+.PHONY: all deps test licenses install uninstall appimage flatpak tarballs clean
 
 all: $(BIN)
 
 $(BIN):
-	cargo build --release --locked
+	cargo build --release $(CARGO_FLAGS)
 
 deps:
 	bash build-aux/setup-build-deps.sh
@@ -38,8 +40,11 @@ install: $(BIN)
 			$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${z}x$${z}/apps/$(ID).png; \
 	done
 	install -Dm644 -t $(DESTDIR)$(PREFIX)/share/licenses/phosphor-mic/ LICENSE THIRD-PARTY.md TRADEMARKS.md
-	-gtk-update-icon-cache -qtf $(DESTDIR)$(PREFIX)/share/icons/hicolor 2>/dev/null
-	-update-desktop-database -q $(DESTDIR)$(PREFIX)/share/applications 2>/dev/null
+	if [ -z "$(DESTDIR)" ]; then \
+		gtk-update-icon-cache -qtf $(PREFIX)/share/icons/hicolor 2>/dev/null; \
+		update-desktop-database -q $(PREFIX)/share/applications 2>/dev/null; \
+		true; \
+	fi
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/phosphor-mic \
@@ -52,10 +57,13 @@ uninstall:
 appimage:
 	bash build-aux/appimage/build-appimage.sh
 
+tarballs:
+	bash build-aux/make-tarballs.sh
+
 flatpak:
 	flatpak-builder --user --install --force-clean flatpak-build \
 		build-aux/flatpak/$(ID).yml
 
 clean:
 	cargo clean
-	rm -rf build-aux/appimage/work flatpak-build .flatpak-builder repo
+	rm -rf dist build-aux/appimage/work flatpak-build .flatpak-builder repo

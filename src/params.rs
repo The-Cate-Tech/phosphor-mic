@@ -230,6 +230,8 @@ pub struct Meters {
     pub speech_below_fs_db: AtomicU32,
     pub clip_events: AtomicU32,
     pub pop_events: AtomicU32,
+    /// Audio blocks since the last read; 0 means no new audio arrived.
+    pub blocks: AtomicU32,
 }
 
 impl Meters {
@@ -250,6 +252,7 @@ impl Meters {
             self.clip_events.fetch_add(1, Ordering::Relaxed);
         }
         self.pop_events.fetch_add(s.pop_onsets, Ordering::Relaxed);
+        self.blocks.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Read-and-reset snapshot for the GUI.
@@ -266,6 +269,7 @@ impl Meters {
             speech_db: -f32::from_bits(self.speech_below_fs_db.load(Ordering::Relaxed)),
             clip_events: self.clip_events.swap(0, Ordering::Relaxed),
             pop_events: self.pop_events.swap(0, Ordering::Relaxed),
+            blocks: self.blocks.swap(0, Ordering::Relaxed),
         }
     }
 }
@@ -282,4 +286,5 @@ pub struct MeterSnapshot {
     pub speech_db: f32,
     pub clip_events: u32,
     pub pop_events: u32,
+    pub blocks: u32,
 }

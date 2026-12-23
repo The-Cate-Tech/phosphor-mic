@@ -1,0 +1,21 @@
+Source: phosphor-mic
+Section: sound
+Priority: optional
+Maintainer: Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), pkgconf, clang, libclang-dev, libgtk-4-dev (>= 4.12), libadwaita-1-dev (>= 1.5), libpipewire-0.3-dev, desktop-file-utils
+Standards-Version: 4.7.0
+Homepage: https://github.com/The-Cate-Tech/phosphor-mic
+Rules-Requires-Root: no
+
+Package: phosphor-mic
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, libgles2, pipewire, wireplumber, hicolor-icon-theme
+Description: virtual microphone that cleans up your voice
+ Phosphor Mic adds a virtual microphone to PipeWire. Pick "Phosphor Mic" in
+ OBS, Discord, a browser or any other app and your voice comes through cleaned
+ up: background noise, pops, room echo, harsh S and level swings each have one
+ slider.
+ .
+ It has live meters, plain-language tips and a recorder that keeps the raw and
+ the processed take. Everything runs on your own computer: no GPU needed, no
+ telemetry, no network code.

@@ -1,0 +1,29 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Needs Rust >= 1.96 on PATH (Debian 13 ships 1.85; the release .deb is built
+# with rustup's toolchain, see packaging/README.md). Builds offline from the
+# vendored tarball.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) CARGO_FLAGS="--frozen --offline"
+
+override_dh_auto_install:
+	$(MAKE) install DESTDIR=$(CURDIR)/debian/phosphor-mic PREFIX=/usr
+	rm -rf $(CURDIR)/debian/phosphor-mic/usr/share/licenses
+
+override_dh_auto_test:
+	cargo test --frozen --offline
+
+override_dh_auto_clean:
+	rm -rf target
+
+override_dh_dwz:
+override_dh_strip:
+
+# dh_clean deletes *.orig files, but every vendored crate's checksum list
+# includes its Cargo.toml.orig.
+override_dh_clean:
+	dh_clean -XCargo.toml.orig

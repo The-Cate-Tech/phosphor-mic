@@ -6,3 +6,4 @@
 /repo
 *.flatpak
 /build-aux/appimage/*.tar
+/dist/

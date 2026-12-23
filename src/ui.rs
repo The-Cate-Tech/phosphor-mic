@@ -5,7 +5,7 @@
 
 use crate::coach::{Coach, Level};
 use crate::dsp::lin_to_db;
-use crate::engine::{Engine, InputState, TakePaths};
+use crate::engine::{Device, Engine, InputState, TakePaths};
 use crate::integrate;
 use crate::params::{Params, Preset};
 use crate::recorder::recordings_dir;
@@ -21,6 +21,11 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const POLL_MS: u64 = 50;
+const CREDIT: &str = concat!(
+    "Phosphor Mic ",
+    env!("CARGO_PKG_VERSION"),
+    "  ·  By Dennis Godowsky, a.k.a. Cate-Tech"
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Knob {
@@ -64,6 +69,8 @@ impl Knob {
 
     fn readout(self, v: f64) -> String {
         match self {
+            // Not "+0" or "-0".
+            Knob::InputGain | Knob::OutputGain if v.round() == 0.0 => "0 dB".into(),
             Knob::InputGain | Knob::OutputGain => format!("{v:+.0} dB"),
             Knob::Rumble => format!("{v:.0} Hz"),
             _ => {
@@ -107,7 +114,49 @@ impl PresetEntry {
 
 fn fmt_time(frames: u64) -> String {
     let s = frames / crate::engine::RATE as u64;
-    format!("{:02}:{:02}", s / 60, s % 60)
+    if s < 3600 {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    }
+}
+
+/// `~/Music/Phosphor Mic` instead of `/home/someone/Music/Phosphor Mic`.
+fn home_relative(p: &std::path::Path) -> String {
+    match dirs::home_dir().and_then(|h| p.strip_prefix(h).ok().map(|r| r.to_path_buf())) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
+/// A toast with plain text. Toasts read their title as markup by default, so a
+/// preset called "R&B" or an error with a "<" in it would show up empty.
+fn toast(title: &str) -> adw::Toast {
+    adw::Toast::builder().title(title).use_markup(false).build()
+}
+
+fn toast_with_button(title: &str, button: &str, seconds: u32) -> adw::Toast {
+    let t = toast(title);
+    t.set_button_label(Some(button));
+    t.set_timeout(seconds);
+    t
+}
+
+/// The names shown for the microphones. Two of the same model have the same
+/// description, so those get their device name added to tell them apart.
+fn device_labels(list: &[Device]) -> Vec<String> {
+    list.iter()
+        .map(|d| {
+            if list
+                .iter()
+                .any(|o| o.id != d.id && o.description == d.description)
+            {
+                format!("{} ({})", d.description, d.name)
+            } else {
+                d.description.clone()
+            }
+        })
+        .collect()
 }
 
 struct KnobWidgets {
@@ -187,6 +236,7 @@ struct Ui {
     input_model: gtk::StringList,
     input_row: adw::ComboRow,
     input_names: RefCell<Vec<Option<String>>>,
+    denoise_was_ok: Cell<bool>,
     devices_gen: Cell<u64>,
     preset_row: adw::ComboRow,
     preset_model: gtk::StringList,
@@ -241,6 +291,15 @@ fn knob_row(
     scale.set_draw_value(false);
     scale.set_width_request(170);
     scale.set_valign(gtk::Align::Center);
+    scale.update_property(&[gtk::accessible::Property::Label(title)]);
+    // GTK sliders react to the mouse wheel, so scrolling down the window would
+    // change whatever slider passes under the pointer. Without this controller
+    // the wheel just scrolls the page.
+    for c in scale.observe_controllers().snapshot() {
+        if let Ok(c) = c.downcast::<gtk::EventControllerScroll>() {
+            scale.remove_controller(&c);
+        }
+    }
     let value = gtk::Label::new(None);
     value.add_css_class("phosphor-readout");
     value.set_width_chars(7);
@@ -505,7 +564,7 @@ fn build(app: &adw::Application) {
     let footer = gtk::Label::builder()
         .label(format!(
             "In OBS, Discord or your browser, choose “Phosphor Mic” as the microphone.\nRecordings: {}",
-            recordings_dir().display()
+            home_relative(&recordings_dir())
         ))
         .wrap(true)
         .justify(gtk::Justification::Center)
@@ -543,6 +602,13 @@ fn build(app: &adw::Application) {
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&toasts));
+    // Name, version and author: small, at the very bottom, out of the way.
+    let credit = gtk::Label::builder()
+        .label(CREDIT)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["phosphor-credit"])
+        .build();
+    toolbar.add_bottom_bar(&credit);
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -550,7 +616,26 @@ fn build(app: &adw::Application) {
         .default_width(600)
         .default_height(860)
         .content(&toolbar)
+        .width_request(400)
+        .height_request(300)
         .build();
+    // Small windows (a phone, half a small screen): shorter sliders and
+    // meters, and no live reduction figures, so the names stay readable.
+    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        540.0,
+        adw::LengthUnit::Sp,
+    ));
+    for k in &knobs {
+        narrow.add_setter(&k.scale, "width-request", Some(&100i32.to_value()));
+        if let Some(a) = &k.activity {
+            narrow.add_setter(a, "visible", Some(&false.to_value()));
+        }
+    }
+    for m in [&in_meter, &out_meter] {
+        narrow.add_setter(&m.bar, "width-request", Some(&130i32.to_value()));
+    }
+    window.add_breakpoint(narrow);
 
     let ui = Rc::new(Ui {
         themer,
@@ -566,6 +651,7 @@ fn build(app: &adw::Application) {
         input_model,
         input_row,
         input_names: RefCell::new(vec![None]),
+        denoise_was_ok: Cell::new(false),
         devices_gen: Cell::new(u64::MAX),
         preset_row,
         preset_model,
@@ -693,7 +779,13 @@ impl Ui {
                 .get(row.selected() as usize)
                 .cloned()
                 .flatten();
-            ui.settings.borrow_mut().input = name.clone();
+            {
+                let mut st = ui.settings.borrow_mut();
+                st.input = name.clone();
+                // Filled in again by refresh_devices().
+                st.input_label = None;
+            }
+            ui.devices_gen.set(u64::MAX);
             ui.dirty.set(true);
             ui.engine(|e| e.set_input(name));
         });
@@ -741,7 +833,7 @@ impl Ui {
             ui.settings.borrow_mut().params = params;
             ui.load_widgets_from_settings();
             ui.params_changed();
-            ui.toasts.add_toast(adw::Toast::new("Reset to preset"));
+            ui.toasts.add_toast(toast("Reset to preset"));
         });
         app.add_action(&reset);
 
@@ -814,11 +906,11 @@ impl Ui {
                     ui.settings.borrow_mut().appimage_menu_declined = true;
                     ui.dirty.set(true);
                     ui.toasts
-                        .add_toast(adw::Toast::new("Removed from your applications menu"))
+                        .add_toast(toast("Removed from your applications menu"))
                 }
                 Err(e) => ui
                     .toasts
-                    .add_toast(adw::Toast::new(&format!("Couldn't remove it: {e}"))),
+                    .add_toast(toast(&format!("Couldn't remove it: {e}"))),
             }
             ui.update_actions(false);
         });
@@ -894,6 +986,10 @@ impl Ui {
         quit.connect_activate(move |_, _| w.close());
         app.add_action(&quit);
         app.set_accels_for_action("app.quit", &["<Control>q"]);
+        // Logging out, shutting down or Ctrl+C in the terminal: close like the
+        // window's own X, so settings are saved and a running take is finished.
+        let w = self.window.clone();
+        crate::on_stop_signal(move || w.close());
 
         let ui = self.clone();
         self.window.connect_close_request(move |_| {
@@ -911,8 +1007,11 @@ impl Ui {
         let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&dir)));
         let toasts = self.toasts.clone();
         launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |r| {
-            if let Err(e) = r {
-                toasts.add_toast(adw::Toast::new(&format!("Couldn't open folder: {e}")));
+            match r {
+                Ok(()) => {}
+                // The person closed the "open with" dialog.
+                Err(e) if e.matches(gtk::DialogError::Dismissed) => {}
+                Err(e) => toasts.add_toast(toast(&format!("Couldn't open folder: {e}"))),
             }
         });
     }
@@ -934,14 +1033,20 @@ impl Ui {
         let current = self.settings.borrow().input.clone();
         let mut names: Vec<Option<String>> = vec![None];
         let mut labels: Vec<String> = vec!["System default".into()];
-        for d in &list {
-            names.push(Some(d.name.clone()));
-            labels.push(d.description.clone());
-        }
+        names.extend(list.iter().map(|d| Some(d.name.clone())));
+        labels.extend(device_labels(&list));
         if let Some(c) = &current {
             if !names.iter().any(|n| n.as_deref() == Some(c.as_str())) {
                 names.push(Some(c.clone()));
-                labels.push(format!("{c} (not connected)"));
+                let st = self.settings.borrow();
+                let label = st.input_label.as_deref().unwrap_or(c);
+                labels.push(format!("{label} (not connected)"));
+            } else if let Some(d) = list.iter().find(|d| d.name == *c) {
+                let mut st = self.settings.borrow_mut();
+                if st.input_label.as_deref() != Some(d.description.as_str()) {
+                    st.input_label = Some(d.description.clone());
+                    self.dirty.set(true);
+                }
             }
         }
         let selected = names.iter().position(|n| *n == current).unwrap_or(0) as u32;
@@ -1007,6 +1112,11 @@ impl Ui {
         if let Some(k) = self.knobs.iter().find(|k| k.knob == Knob::Noise) {
             k.scale.set_sensitive(denoise_ok);
         }
+        if self.denoise_was_ok.replace(denoise_ok) && !denoise_ok {
+            self.toasts.add_toast(toast(
+                "AI noise removal stopped working and was switched off. Restart Phosphor Mic to try again.",
+            ));
+        }
         let tip = {
             let mut coach = self.coach.borrow_mut();
             coach.noise_off = noise_off && denoise_ok;
@@ -1028,27 +1138,38 @@ impl Ui {
         // Status
         let input_txt = match state {
             InputState::Running => "Listening to your mic",
-            InputState::Paused => "Mic paused",
+            InputState::Paused => "No microphone connected",
             InputState::Connecting => "Connecting to your mic…",
             InputState::Error => "Mic unavailable",
+            InputState::NoServer => "Waiting for PipeWire",
         };
         let out_txt = if in_use {
             "In use by an app"
         } else {
             "Not in use yet: choose “Phosphor Mic” as the microphone in your app"
         };
-        let status = format!("{input_txt} · {out_txt}");
+        let status = if state == InputState::NoServer {
+            input_txt.to_string()
+        } else {
+            format!("{input_txt} · {out_txt}")
+        };
         if self.status_row.subtitle().as_deref() != Some(status.as_str()) {
             self.status_row.set_subtitle(&status);
         }
-        if state == InputState::Error {
-            if !self.banner.is_revealed() {
-                self.banner
-                    .set_title("Can’t reach the microphone. Check that PipeWire is running and the mic is plugged in.");
-                self.banner.set_revealed(true);
-            }
-        } else if self.banner.is_revealed() {
-            self.banner.set_revealed(false);
+        let problem = match state {
+            InputState::Error => Some(
+                "Can’t open that microphone. Check that it’s plugged in, or pick another input.",
+            ),
+            InputState::NoServer => Some(
+                "Can’t reach PipeWire, the system’s sound service. Phosphor Mic reconnects as soon as it’s back.",
+            ),
+            _ => None,
+        };
+        if let Some(text) = problem.filter(|t| self.banner.title() != *t) {
+            self.banner.set_title(text);
+        }
+        if self.banner.is_revealed() != problem.is_some() {
+            self.banner.set_revealed(problem.is_some());
         }
 
         // "Hear yourself" follows what the engine managed to do.
@@ -1071,7 +1192,7 @@ impl Ui {
 
         // Messages & recording state
         if let Some(msg) = msg {
-            self.toasts.add_toast(adw::Toast::new(&msg));
+            self.toasts.add_toast(toast(&msg));
         }
         self.show_recording(recording, paused, frames);
         if let Some(paths) = take {
@@ -1082,11 +1203,7 @@ impl Ui {
                 .unwrap_or_default();
             *self.last_take.borrow_mut() = Some(paths);
             self.update_actions(false);
-            let t = adw::Toast::builder()
-                .title(format!("Saved take {name} (raw + processed)"))
-                .button_label("Show")
-                .timeout(6)
-                .build();
+            let t = toast_with_button(&format!("Saved take {name} (raw + processed)"), "Show", 6);
             let w = self.window.clone();
             t.connect_button_clicked(move |_| {
                 let _ = gtk::prelude::WidgetExt::activate_action(&w, "app.open-folder", None);
@@ -1101,6 +1218,7 @@ impl Ui {
         self.engine(|e| {
             if on {
                 e.shared.paused.store(false, Ordering::Relaxed);
+                e.shared.take_frames.store(0, Ordering::Relaxed);
             }
             e.shared.recording.store(on, Ordering::Relaxed);
         });
@@ -1204,28 +1322,36 @@ impl Ui {
                 Ok(d) => d,
                 Err(e) if e.matches(gtk::DialogError::Dismissed) => return,
                 Err(e) => {
-                    toasts.add_toast(adw::Toast::new(&format!(
-                        "Couldn't open the save dialog: {e}"
-                    )));
+                    toasts.add_toast(toast(&format!("Couldn't open the save dialog: {e}")));
                     return;
                 }
             };
-            let r = gio::File::for_path(&src).copy(
-                &dest,
-                gio::FileCopyFlags::OVERWRITE,
-                gio::Cancellable::NONE,
-                None,
-            );
-            let msg = match r {
-                Ok(()) => format!(
-                    "Saved {}",
-                    dest.basename()
-                        .map(|b| b.display().to_string())
-                        .unwrap_or_default()
-                ),
-                Err(e) => format!("Couldn't save: {e}"),
-            };
-            toasts.add_toast(adw::Toast::new(&msg));
+            let name = dest
+                .basename()
+                .map(|b| b.display().to_string())
+                .unwrap_or_default();
+            // Saving a take onto itself must never touch the recording.
+            let same = dest
+                .path()
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| Some(p) == src.canonicalize().ok());
+            if same {
+                toasts.add_toast(toast(&format!("{name} is already saved there")));
+                return;
+            }
+            // In the background: an hour of recording is about 700 MB, and
+            // the window has to stay alive meanwhile.
+            glib::spawn_future_local(async move {
+                let (copy, _progress) = gio::File::for_path(&src).copy_future(
+                    &dest,
+                    gio::FileCopyFlags::OVERWRITE,
+                    glib::Priority::DEFAULT,
+                );
+                toasts.add_toast(toast(&match copy.await {
+                    Ok(()) => format!("Saved {name}"),
+                    Err(e) => format!("Couldn't save: {e}"),
+                }));
+            });
         });
     }
 
@@ -1291,8 +1417,7 @@ impl Ui {
             }
             let name: String = entry.text().trim().chars().take(40).collect();
             if name.is_empty() {
-                ui.toasts
-                    .add_toast(adw::Toast::new("A preset needs a name"));
+                ui.toasts.add_toast(toast("A preset needs a name"));
                 return;
             }
             let replaced = {
@@ -1314,7 +1439,7 @@ impl Ui {
             ui.rebuild_presets();
             ui.load_widgets_from_settings();
             ui.update_actions(false);
-            ui.toasts.add_toast(adw::Toast::new(&if replaced {
+            ui.toasts.add_toast(toast(&if replaced {
                 format!("Updated preset “{name}”")
             } else {
                 format!("Saved preset “{name}”")
@@ -1351,7 +1476,7 @@ impl Ui {
             ui.load_widgets_from_settings();
             ui.update_actions(false);
             ui.toasts
-                .add_toast(adw::Toast::new(&format!("Deleted preset “{}”", u.name)));
+                .add_toast(toast(&format!("Deleted preset “{}”", u.name)));
         });
         d.present(Some(&self.window));
     }
@@ -1372,18 +1497,18 @@ impl Ui {
                 // Rewrite even when the path matches, so an update brings its
                 // own icons and launcher fields.
                 if integrate::integrate(&me).is_ok() && p != me {
-                    self.toasts.add_toast(adw::Toast::new(
+                    self.toasts.add_toast(toast(
                         "Updated your applications menu to this copy of Phosphor Mic",
                     ));
                 }
             }
             None if !declined => match integrate::integrate(&me) {
                 Ok(()) => {
-                    let t = adw::Toast::builder()
-                        .title("Added Phosphor Mic to your applications menu")
-                        .button_label("Undo")
-                        .timeout(8)
-                        .build();
+                    let t = toast_with_button(
+                        "Added Phosphor Mic to your applications menu",
+                        "Undo",
+                        8,
+                    );
                     let app = self.app.clone();
                     t.connect_button_clicked(move |_| {
                         app.activate_action("unintegrate", None);
@@ -1412,8 +1537,38 @@ impl Ui {
             }
             Err(e) => format!("Couldn't add it: {e}"),
         };
-        self.toasts
-            .add_toast(adw::Toast::builder().title(msg).timeout(6).build());
+        let t = toast(&msg);
+        t.set_timeout(6);
+        self.toasts.add_toast(t);
         self.update_actions(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_mics_can_be_told_apart() {
+        let dev = |id, name: &str, description: &str| Device {
+            id,
+            name: name.into(),
+            description: description.into(),
+        };
+        assert_eq!(
+            device_labels(&[
+                dev(1, "usb-a", "USB Audio"),
+                dev(2, "usb-b", "USB Audio"),
+                dev(3, "pci", "Built-in"),
+            ]),
+            ["USB Audio (usb-a)", "USB Audio (usb-b)", "Built-in"]
+        );
+    }
+
+    #[test]
+    fn the_timer_shows_hours_when_there_are_any() {
+        let at = |s: u64| fmt_time(s * crate::engine::RATE as u64);
+        assert_eq!(at(65), "01:05");
+        assert_eq!(at(3725), "1:02:05");
     }
 }

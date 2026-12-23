@@ -14,6 +14,8 @@ pub struct Settings {
     pub preset: String,
     /// `node.name` of the chosen mic; `None` follows the system default.
     pub input: Option<String>,
+    /// Its readable name, shown while it's unplugged.
+    pub input_label: Option<String>,
     /// "modern" (Phosphor Modern, default) or "system".
     pub look: String,
     /// Presets the user saved, listed after the built-in ones.
@@ -35,6 +37,7 @@ impl Default for Settings {
             params: Preset::DynamicMic.params(),
             preset: Preset::DynamicMic.id().into(),
             input: None,
+            input_label: None,
             look: crate::theme::Look::DEFAULT.id().into(),
             user_presets: Vec::new(),
             appimage_menu_declined: false,

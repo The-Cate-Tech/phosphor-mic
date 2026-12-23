@@ -301,7 +301,7 @@ impl Processor {
 
     /// Latency added by the look-ahead limiter, in samples.
     pub fn latency_samples(&self) -> usize {
-        self.la_len
+        self.la_len - 1
     }
 
     pub fn set_params(&mut self, params: Params) {
@@ -354,8 +354,15 @@ impl Processor {
             let mut s = raw * self.in_gain.process(in_target);
 
             if p.bypass {
-                // Keep detectors' state alive but output the raw signal.
-                let y = s.clamp(-1.0, 1.0);
+                // Output the raw signal, but keep following the speech level
+                // for the coach, which reads it either way.
+                let env = self.room_env.process(s);
+                self.speech_ref = env.max((self.speech_ref * self.speech_rel).max(speech_floor));
+                // Same look-ahead delay as when processing, so switching
+                // doesn't jump in time or replay old samples.
+                self.la_buf[self.la_pos] = s.clamp(-1.0, 1.0);
+                self.la_pos = (self.la_pos + 1) % self.la_len;
+                let y = self.la_buf[self.la_pos];
                 st.out_peak = st.out_peak.max(y.abs());
                 *x = y;
                 continue;
@@ -561,7 +568,8 @@ mod tests {
         let orig = sine(440.0, 0.3, 0.2);
         let mut x = orig.clone();
         p.process(&mut x);
-        for (a, b) in orig.iter().zip(&x) {
+        // Delayed like the processed signal, so A/B switching stays in step.
+        for (a, b) in orig.iter().zip(&x[p.latency_samples()..]) {
             assert!((a - b).abs() < 1e-5);
         }
     }

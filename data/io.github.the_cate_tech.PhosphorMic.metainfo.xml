@@ -1,38 +1,60 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (C) 2026 Dennis Walter Godowsky -->
 <component type="desktop-application">
   <id>io.github.the_cate_tech.PhosphorMic</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Phosphor Mic</name>
-  <summary>Problem-first microphone tuner</summary>
+  <summary>Make your voice sound clear</summary>
   <developer id="io.github.the_cate_tech">
-    <name>Cate-Tech</name>
+    <name>Dennis Godowsky (Cate-Tech)</name>
   </developer>
   <description>
     <p>
-      Phosphor Mic creates a “Phosphor Mic” virtual microphone. Pick it in OBS,
-      Discord or your browser and your voice comes through cleaned up.
+      Phosphor Mic adds a virtual microphone to your computer. Pick “Phosphor
+      Mic” in OBS, Discord, your browser or any other app and your voice comes
+      through cleaned up.
     </p>
-    <p>Instead of a wall of plugins, you get one slider per thing you can hear:</p>
+    <p>Instead of a wall of plugins, there is one slider per thing you can hear:</p>
     <ul>
-      <li>Pops: dynamic low-cut that only acts on plosive bursts</li>
-      <li>Room echo: shortens the ring between words</li>
-      <li>Harsh S: de-esser</li>
-      <li>Level swings: gentle leveler with automatic make-up gain</li>
-      <li>Rumble cut, input and output gain, and a −1 dBFS safety limiter</li>
+      <li>Background noise: fans, hiss, keyboards and traffic</li>
+      <li>Pops: bursts from “P” and “B”</li>
+      <li>Room echo: the ring between words</li>
+      <li>Harsh S: sharp “S” and “SH” sounds</li>
+      <li>Level swings: loud and quiet moments evened out</li>
     </ul>
     <p>
-      A coach line tells you plainly what software can't fix (clipping, distance,
-      pops from aiming into the mic), and a record button saves raw and processed
-      takes side by side.
+      Hear yourself while you tune, compare with the raw mic, save your own
+      presets, and record takes that keep both the raw and the cleaned-up sound.
+      Plain-language tips say what only you can fix, such as distance or a gain
+      knob set too high.
+    </p>
+    <p>
+      Everything runs on your own computer: no account, no telemetry, no network
+      code, and no graphics card needed.
     </p>
   </description>
   <launchable type="desktop-id">io.github.the_cate_tech.PhosphorMic.desktop</launchable>
   <url type="homepage">https://github.com/The-Cate-Tech/phosphor-mic</url>
   <url type="bugtracker">https://github.com/The-Cate-Tech/phosphor-mic/issues</url>
+  <url type="vcs-browser">https://github.com/The-Cate-Tech/phosphor-mic</url>
   <content_rating type="oars-1.1"/>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Live levels and a plain-language tip while you talk</caption>
+      <image type="source" width="590" height="850">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-mic/main/docs/screenshots/main.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>One slider for each thing you can hear</caption>
+      <image type="source" width="590" height="850">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-mic/main/docs/screenshots/fixes.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#8ff0b5</color>
+    <color type="primary" scheme_preference="dark">#17613c</color>
+  </branding>
   <requires>
-    <display_length compare="ge">360</display_length>
+    <display_length compare="ge">400</display_length>
   </requires>
   <supports>
     <control>pointing</control>
@@ -40,9 +62,20 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.1" date="2026-12-23">
+      <description>
+        <p>A reliability release. The virtual microphone comes back by itself after the sound system restarts, and recordings survive a crash, a logout or Ctrl+C.</p>
+        <ul>
+          <li>Scrolling the window no longer moves sliders by accident</li>
+          <li>Saving a long take no longer freezes the window</li>
+          <li>The “Quiet signal” tip appears only while you talk</li>
+          <li>Two microphones of the same model can be told apart</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-21">
       <description>
-        <p>First release: virtual mic, five fixes, meters, coach, A/B and recording.</p>
+        <p>First release: a virtual microphone with one slider per problem, live meters, tips, comparison with the raw mic, and recording.</p>
       </description>
     </release>
   </releases>

@@ -44,8 +44,8 @@ point*, marked "(yours)".
 | Ctrl+S | Save processed take as… |
 | Ctrl+Q | Quit |
 
-Without Background noise, the chain adds about 1.5 ms plus one PipeWire
-quantum. With it, 40 ms more. Everything runs on one CPU core (the AI model
+Without Background noise, the chain adds about 1.5 ms plus two PipeWire
+buffers (12 ms at the usual 256 samples). With it, 40 ms more. Everything runs on one CPU core (the AI model
 takes a few percent of it): no GPU needed, nothing downloaded, and no audio
 ever leaves your machine.
 
@@ -58,7 +58,24 @@ Software can't make a bad source sound good. The order of impact is:
 3. Interface gain set so peaks land around −12 to −6 dBFS, never clipping.
 4. Then this app.
 
+![Phosphor Mic: live levels, a plain-language tip and one slider per problem](docs/screenshots/main.png)
+
 ## Install
+
+### Rocky, RHEL, Alma 10 and Fedora (RPM)
+
+Add the Phosphor repository once. Phosphor Mic then shows up in GNOME Software
+(search for "phosphor") and updates with the rest of the system:
+
+```bash
+sudo dnf install https://the-cate-tech.github.io/phosphor-packages/phosphor-repo.rpm
+sudo dnf install phosphor-mic
+```
+
+Or download the `.rpm` from the [Releases page](https://github.com/The-Cate-Tech/phosphor-mic/releases)
+and open it with GNOME Software. Everything it needs is in Rocky's and RHEL's
+standard repositories. If you used the AppImage before, choose *Menu → Remove
+from Applications Menu* in it first, so you don't get two entries.
 
 ### Flatpak
 
@@ -77,9 +94,9 @@ Or install a `phosphor-mic.flatpak` bundle from Releases:
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.1.0-x86_64.AppImage
-chmod +x Phosphor-Mic-0.1.0-x86_64.AppImage
-./Phosphor-Mic-0.1.0-x86_64.AppImage
+curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.1.1-x86_64.AppImage
+chmod +x Phosphor-Mic-0.1.1-x86_64.AppImage
+./Phosphor-Mic-0.1.1-x86_64.AppImage
 ```
 
 Or download it from the [Releases page](https://github.com/The-Cate-Tech/phosphor-mic/releases),
@@ -117,16 +134,20 @@ AppImage.
 4. Talk, watch the meters and the coach line, and turn up only what you hear.
    Flip **Processing** off and on to compare.
 
-Don't set Phosphor Mic as the *system default* input while its own Input is set
-to "System default": it would have nothing to listen to. (It can't feed back
-into itself; PipeWire won't link the two.)
+You can also make Phosphor Mic the system's default microphone, for apps that
+offer no choice. It never listens to itself: with Input on "System default" it
+then uses the best real microphone, but picking yours by name is safer.
+
+If PipeWire restarts (an update, or `systemctl --user restart pipewire`), the
+window says so and the virtual microphone comes back by itself. Recordings are
+kept valid while they run, so a crash or a logout doesn't cost you the take.
 
 ### Command line
 
 ```bash
 phosphor-mic --process in.wav out.wav --preset sm7b   # offline, no PipeWire
 phosphor-mic --headless --input <node.name> --preset sm7b
-phosphor-mic --headless --record --seconds 60          # timed raw+processed take
+phosphor-mic --headless --record --seconds 60          # timed raw+processed take; Ctrl+C saves it early
 ```
 
 `pw-cli ls Node | grep node.name` lists input node names. Presets: `sm7b`,

@@ -31,6 +31,8 @@ pub struct Coach {
     pub noise_off: bool,
     floor_min: f32,
     floor_t: f32,
+    /// Quietest moment of the last full window: the room's own level.
+    floor: f32,
     noisy_windows: u32,
 }
 
@@ -53,7 +55,12 @@ impl Coach {
         }
         let recent_pops: u32 = self.pops.iter().map(|p| p.1).sum();
 
-        // No signal at all (muted, wrong input, cable).
+        // With large audio buffers some readings fall between two blocks and
+        // carry no audio at all. That's not silence, so they don't count as a
+        // quiet moment (or the noise tip could never appear).
+        let have_audio = m.blocks > 0;
+
+        // No signal at all (muted, wrong input, cable, stream not running).
         if m.in_peak < 1e-5 {
             self.silent_for += dt;
         } else {
@@ -65,19 +72,28 @@ impl Coach {
         if self.floor_t == 0.0 {
             self.floor_min = f32::MAX;
         }
-        self.floor_min = self.floor_min.min(m.in_peak);
+        if have_audio {
+            self.floor_min = self.floor_min.min(m.in_peak);
+        }
         self.floor_t += dt;
         if self.floor_t >= 3.0 {
             let noisy = self.floor_min > 0.004 && self.floor_min < 0.25;
             self.noisy_windows = if noisy { self.noisy_windows + 1 } else { 0 };
+            if self.floor_min < 1.0 {
+                self.floor = self.floor_min;
+            }
             self.floor_t = 0.0;
         }
 
-        // Speech consistently low.
-        if m.speech_db < -38.0 && m.in_peak > 1e-5 {
-            self.quiet_for += dt;
-        } else {
+        // Speech consistently low. Only moments that stand out from the room
+        // count: someone who simply isn't talking doesn't need this tip.
+        let talking = m.in_peak > (self.floor * 4.0).max(0.001);
+        if m.speech_db >= -38.0 {
             self.quiet_for = 0.0;
+        } else if talking {
+            self.quiet_for += dt;
+        } else if have_audio {
+            self.quiet_for = (self.quiet_for - dt * 0.2).max(0.0);
         }
 
         // Limiter catching peaks often means output gain is too hot.
@@ -106,7 +122,7 @@ impl Coach {
                     "Lots of pops. Aim across the mic, not into it, and use a pop filter or foam.",
             };
         }
-        if self.quiet_for > 4.0 {
+        if self.quiet_for > 2.0 {
             return Tip {
                 level: Level::Warn,
                 text: "Quiet signal. Get closer (2–3 inches) before adding gain; distance adds room echo.",
@@ -140,6 +156,7 @@ mod tests {
             in_peak: 0.3,
             out_peak: 0.5,
             speech_db: -12.0,
+            blocks: 1,
             ..Default::default()
         }
     }
@@ -193,6 +210,55 @@ mod tests {
             };
             assert_eq!(c.update(&m, 0.05).level, Level::Good);
         }
+    }
+
+    #[test]
+    fn readings_without_new_audio_do_not_hide_steady_noise() {
+        // Large audio buffers: only every other reading carries audio.
+        let mut c = Coach {
+            noise_off: true,
+            ..Coach::default()
+        };
+        let mut last = c.update(&snap(), 0.05);
+        for i in 0..200 {
+            let m = if i % 2 == 0 {
+                MeterSnapshot {
+                    in_peak: 0.02,
+                    ..snap()
+                }
+            } else {
+                MeterSnapshot {
+                    speech_db: -12.0,
+                    ..Default::default()
+                }
+            };
+            last = c.update(&m, 0.05);
+        }
+        assert!(last.text.contains("Background noise"));
+    }
+
+    #[test]
+    fn quiet_tip_is_for_quiet_talkers_not_for_silence() {
+        let room = MeterSnapshot {
+            in_peak: 0.0008,
+            speech_db: -60.0,
+            ..snap()
+        };
+        let mut c = Coach::default();
+        for _ in 0..600 {
+            assert_eq!(c.update(&room, 0.05).level, Level::Good);
+        }
+        // Now someone talks, far from the mic, with pauses.
+        let mut warned = false;
+        for i in 0..200 {
+            let m = MeterSnapshot {
+                in_peak: if i % 10 < 6 { 0.008 } else { 0.0008 },
+                speech_db: -42.0,
+                ..snap()
+            };
+            warned |= c.update(&m, 0.05).text.starts_with("Quiet signal");
+        }
+        assert!(warned);
     }
 
     #[test]

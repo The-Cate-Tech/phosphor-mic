@@ -1,6 +1,6 @@
 # Roadmap
 
-Released: **0.1.0** (2026-12-21). Every item below gets its own numbered entry
+Released: **0.1.0** (2026-12-21). Current: **0.1.1** (bug fixes and the first RPM). Every item below gets its own numbered entry
 in [DECISIONS.md](DECISIONS.md) when it's built.
 
 ## Next

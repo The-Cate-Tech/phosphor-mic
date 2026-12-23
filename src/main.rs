@@ -42,6 +42,27 @@ fn usage() {
     );
 }
 
+fn check_args(args: &[String]) -> Result<(), String> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--help" | "-h" | "--version" | "-V" | "--headless" | "--record" => {}
+            "--preset" | "--input" | "--seconds" => {
+                if it.next().is_none_or(|v| v.starts_with("--")) {
+                    return Err(format!("{a} needs a value"));
+                }
+            }
+            "--process" => {
+                if it.next().is_none() || it.next().is_none() {
+                    return Err("--process needs an input and an output file".into());
+                }
+            }
+            _ => return Err(format!("unknown option '{a}'")),
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag_value = |name: &str| {
@@ -49,6 +70,13 @@ fn main() -> ExitCode {
             .position(|a| a == name)
             .and_then(|i| args.get(i + 1).cloned())
     };
+    // A mistyped option must not quietly open the window (or run with the
+    // wrong settings), and an option that needs a value must have one.
+    if let Err(e) = check_args(&args) {
+        eprintln!("phosphor-mic: {e}\n");
+        usage();
+        return ExitCode::FAILURE;
+    }
     let preset_params = || -> Result<Option<Params>, String> {
         match flag_value("--preset") {
             None => Ok(None),
@@ -153,7 +181,11 @@ fn fix_pixbuf_loaders() {
     if !changed {
         return;
     }
-    let out_dir = dirs::runtime_dir().unwrap_or_else(std::env::temp_dir);
+    // Never a shared folder like /tmp: GTK loads code from what this names.
+    let Some(out_dir) = dirs::runtime_dir().or_else(dirs::cache_dir) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&out_dir);
     let out = out_dir.join("phosphor-mic-loaders.cache");
     if std::fs::write(&out, fixed).is_ok() {
         std::env::set_var("GDK_PIXBUF_MODULE_FILE", &out);
@@ -177,6 +209,21 @@ fn prepare_gui_environment() {
     gtk::glib::set_prgname(Some(APP_ID));
 }
 
+/// Call `f` on Ctrl+C, a termination request, or the terminal/session closing.
+pub fn on_stop_signal(f: impl Fn() + 'static) {
+    const SIGHUP: i32 = 1;
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    let f = std::rc::Rc::new(f);
+    for sig in [SIGHUP, SIGINT, SIGTERM] {
+        let f = f.clone();
+        glib_unix::unix_signal_add_local(sig, move || {
+            f();
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+}
+
 fn db_text(lin: f32) -> String {
     if lin < 1e-6 {
         "  -inf".into()
@@ -186,7 +233,8 @@ fn db_text(lin: f32) -> String {
 }
 
 /// Run the virtual mic with a one-line meter on stderr. Stops after
-/// `seconds` if given (cleanly finalizing any recording), else when killed.
+/// `seconds` if given, or on Ctrl+C / a termination signal. Either way any
+/// recording is finished properly.
 fn run_headless(st: settings::Settings, record: bool, seconds: Option<f32>) -> ExitCode {
     let eng = engine::Engine::start(st.params, st.input.clone());
     eprintln!(
@@ -205,19 +253,37 @@ fn run_headless(st: settings::Settings, record: bool, seconds: Option<f32>) -> E
         eprintln!("Recording to {}", recorder::recordings_dir().display());
     }
     let mut coach = coach::Coach::default();
-    let mut elapsed = 0.0f32;
+    let started = std::time::Instant::now();
+    let stop = std::rc::Rc::new(std::cell::Cell::new(false));
+    on_stop_signal({
+        let stop = stop.clone();
+        move || stop.set(true)
+    });
+    let ctx = gtk::glib::MainContext::default();
+    // Wakes the loop twice a second for the meter line.
+    let tick = std::time::Duration::from_millis(500);
+    let ticked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let t = ticked.clone();
+    gtk::glib::timeout_add_local(tick, move || {
+        t.set(true);
+        gtk::glib::ControlFlow::Continue
+    });
     loop {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        elapsed += 0.5;
-        if seconds.is_some_and(|s| elapsed >= s) {
+        ctx.iteration(true);
+        if stop.get() || seconds.is_some_and(|s| started.elapsed().as_secs_f32() >= s) {
+            let shared = eng.shared.clone();
             drop(eng);
             eprintln!();
+            if let Some(t) = shared.last_take.lock().unwrap().take() {
+                eprintln!("Saved {}", t.raw.display());
+                eprintln!("Saved {}", t.processed.display());
+            }
             return ExitCode::SUCCESS;
         }
-        let m = eng.shared.meters.take();
-        if let Some(msg) = eng.shared.message.lock().unwrap().take() {
-            eprintln!("\n{msg}");
+        if !ticked.replace(false) {
+            continue;
         }
+        let m = eng.shared.meters.take();
         let state = *eng.shared.input_state.lock().unwrap();
         coach.noise_off = eng.shared.params.load().noise <= 0.0;
         let tip = coach.update(&m, 0.5);
@@ -321,4 +387,30 @@ fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
         }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_args;
+
+    fn check(line: &str) -> Result<(), String> {
+        check_args(
+            &line
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn options_are_checked() {
+        assert!(check("").is_ok());
+        assert!(
+            check("--headless --preset sm7b --input alsa_input.x --record --seconds 5").is_ok()
+        );
+        assert!(check("--process in.wav out.wav --preset clean").is_ok());
+        assert!(check("--headles").is_err());
+        assert!(check("--headless --input --record").is_err());
+        assert!(check("--process in.wav").is_err());
+    }
 }

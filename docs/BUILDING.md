@@ -57,7 +57,8 @@ again any time with `sudo dnf config-manager --set-disabled crb`.
 
 ### 2. Rust 1.96 or newer
 
-Distro Rust usually lags. Install the official toolchain for your user:
+Rocky and RHEL 10.3 already have it: `sudo dnf install rust cargo`. Debian 13
+(1.85) and some others lag; there, install the official toolchain for your user:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -82,7 +83,16 @@ make appimage                     # needs wget; downloads linuxdeploy from its G
 WITH_SOURCES=1 make appimage      # also bundle the source packages of every included library
 ```
 
-Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+RPM, .deb and Arch packages build offline from the vendored tarball
+(`make tarballs`); see [packaging/README.md](../packaging/README.md):
+
+```bash
+make tarballs
+rpmbuild -ta dist/phosphor-mic-0.1.1-vendored.tar.gz
+```
+
+Release files are built and tested on Rocky Linux and attached by hand. A
+pushed `v*` tag only creates an empty draft release.
 
 ## When something goes wrong
 

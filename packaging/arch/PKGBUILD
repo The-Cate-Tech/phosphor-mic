@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Dennis Walter Godowsky
+# Maintainer: Dennis Walter Godowsky (Cate-Tech)
+pkgname=phosphor-mic
+pkgver=0.1.1
+pkgrel=1
+pkgdesc="Virtual microphone that cleans up your voice (Phosphor suite)"
+arch=('x86_64')
+url="https://github.com/The-Cate-Tech/phosphor-mic"
+license=('GPL-3.0-or-later' 'MIT' 'Apache-2.0' 'BSD-3-Clause' 'ISC' 'Zlib' 'CC0-1.0' 'MPL-2.0' 'Unicode-3.0')
+depends=('gtk4' 'libadwaita' 'libpipewire' 'pipewire' 'pipewire-session-manager' 'hicolor-icon-theme')
+makedepends=('rust>=1.96' 'clang' 'pkgconf')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver-vendored.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver-vendored.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  make CARGO_FLAGS="--frozen --offline"
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  cargo test --frozen --offline
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make install DESTDIR="$pkgdir" PREFIX=/usr
+}

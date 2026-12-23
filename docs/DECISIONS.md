@@ -411,6 +411,54 @@ limiter caps the level, but it would still howl).
   three "X OR MIT OR Apache" spellings) were reviewed and added to the
   allow-list; THIRD-PARTY.md now has a section for the model itself.
 
+### D-33 · Staying connected to PipeWire
+PipeWire restarts more often than one would think: every update of its package,
+`systemctl --user restart pipewire`, a crash. The engine used to end with the
+connection. Now one thread outlives it: it holds the AI model, the DSP state,
+the chosen mic and the *Hear yourself* switch, and makes a new connection every
+second until one works. The window shows a banner meanwhile instead of a
+one-time message, because it's a state, not an event.
+
+### D-34 · Recordings are valid at every moment
+WAV headers hold the length, and the library writes it at the end. Anything
+that ends the program before that (Ctrl+C, logout, crash, power cut) left a file
+players see as empty. The header is now rewritten every 2 s, which costs one
+small write, so at most 2 s are lost in the worst case. SIGINT, SIGTERM and
+SIGHUP close the app like its X does. *Rejected:* recording to FLAC or Opus
+(another library, and `raw` should stay raw).
+New dependency: `glib-unix` (MIT, same authors as gtk-rs) for the signals; it
+replaces hand-written unsafe code.
+
+### D-35 · A reserve between capture and output
+Both streams run in the same PipeWire cycle but in no fixed order, so a reader
+starting with nothing in reserve drops out as soon as the order flips. The
+output now waits for one spare buffer (at least 5 ms, since one step of the AI
+model can take longer than a very small buffer). **Cost:** about 5 ms more delay.
+Worth it for a voice: a click is audible, 5 ms isn't.
+
+### D-36 · The mouse wheel never changes a slider
+GTK sliders react to the wheel. In a window that scrolls, that silently changes
+settings, and here a changed setting means your voice sounds different on a
+call. The slider's scroll controller is removed; drag, click and arrow keys work.
+
+### D-37 · Tips only about what's happening
+"Quiet signal" was triggered by silence, so it nagged anyone who stopped to
+think. It now counts only moments that stand out from the room's own level.
+Readings that fell between two audio buffers no longer count as silence.
+
+### D-38 · RPM first, and what it requires
+Rocky/RHEL 10+ is the main target, so the RPM is the reference package and is
+built with Rocky's own Rust. It requires only BaseOS and AppStream packages.
+`libglvnd-gles` is required on purpose: GTK aborts at start without
+`libGLESv2.so.2` but doesn't declare it, and a lean install may not have it
+(found in a clean Rocky 10.3 container). Debian's package requires `libgles2`
+for the same reason. The store listing follows STANDARDS.md in phosphor-packages.
+
+### D-39 · Name, version and author in the window
+A small line at the bottom, outside the scrolling part, so it's always there
+and never in the way: "Phosphor Mic 0.1.1 · By Dennis Godowsky, a.k.a.
+Cate-Tech". The version comes from Cargo.toml and can't go stale.
+
 ---
 
 ## Not yet verified (0.1.0)

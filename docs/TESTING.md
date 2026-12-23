@@ -3,10 +3,11 @@
 ## Automated (every push, GitHub CI on Ubuntu 24.04)
 
 - `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --locked`.
+- The unit tests again inside a Rocky Linux 10 container, with Rocky's own Rust and GTK.
 - The licence check: THIRD-PARTY.md must match what
   `build-aux/gen-third-party.sh` generates from Cargo.lock.
 
-### The unit tests (18)
+### The unit tests (25)
 
 All DSP tests use synthetic signals, so they prove behaviour, not how a real
 voice sounds.
@@ -21,7 +22,19 @@ voice sounds.
 | Rumble cut | low hum removed |
 | Background noise (D-30) | steady noise removed; bypass returns the dry signal delayed by the same 40 ms, so A/B and `raw.wav` stay aligned |
 | Coach | healthy by default; clipping wins over other tips; the noise tip appears only while Background noise is off |
+| Coach (D-37) | silence never triggers the quiet tip, quiet speech does; readings between two audio buffers don't hide steady noise |
+| Recording (D-34) | a take cut off by a crash is still playable; an empty take leaves no files |
+| Window and command line | two identical mics get different names; the timer shows hours; mistyped options are refused |
 | App menu (D-26, D-29) | the launcher points at the AppImage and is marked as Phosphor Mic's; the bundled PNG icons are real PNGs of the right size |
+
+## End to end (`tests/e2e.py`)
+
+Runs the real program against a real PipeWire and WirePlumber with a virtual
+microphone: sound arrives without gaps, CPU use, recordings are valid while
+running and after Ctrl+C, raw and processed line up, no feedback as the system
+default, unplugging and replugging, a PipeWire restart, buffers from 256 to
+8192 samples, starting before PipeWire, and the window including a logout
+during a recording. Run in clean containers before each release.
 
 ## By hand, before a release (on Petra)
 
@@ -38,6 +51,30 @@ voice sounds.
 6. Save a preset; it appears under Starting point marked "(yours)".
 7. Menu → Use System Colors switches the look; Remove from Applications Menu
    takes the launcher out.
+
+## Verified for 0.1.1 (2026-12-23)
+
+In clean containers, not virtual machines: the distros' own libraries, PipeWire
+and WirePlumber are real; the kernel, the microphone and the screen are not.
+
+| System | Package | End-to-end checks |
+|---|---|---|
+| Rocky 10.3 (GTK 4.16, libadwaita 1.6, PipeWire 1.4.11) | RPM, built there offline, installed with only BaseOS and AppStream | 27 of 27 |
+| RHEL 10.3 base image | the same RPM. libadwaita and PipeWire came from Rocky's rebuilds, because Red Hat's free image has neither | 26 of 27; the other is a graphics warning from a server without a graphics card |
+| Debian 13 (PipeWire 1.4.2) | .deb, built there offline | 28 of 28 |
+| Arch (PipeWire 1.6.12) | package built there from the PKGBUILD, offline | 28 of 28 |
+| Rocky 10.3 without GTK | AppImage | 27 of 27, and the menu entry with its icon |
+
+(Rocky has no `xdotool`, so the check that needs it is left out there.)
+
+By hand on Rocky's libraries: recording, pausing and saving; a preset called
+"R&B <late> 50%"; both looks; windows down to 400 pixels wide; PipeWire killed
+and restarted while the window was open.
+
+**Not verified:** a real microphone, real voices, real headphones; GNOME Shell
+and KDE Plasma themselves; SELinux enforcing; suspend and resume; Bluetooth
+mics. With PipeWire forced to 128-sample buffers and no realtime priority, a
+2.7 ms gap still turned up now and then on Arch; at the usual 256 there were none.
 
 ## Verified and not yet verified (0.1.0)
 

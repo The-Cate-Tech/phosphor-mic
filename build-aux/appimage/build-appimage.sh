@@ -60,6 +60,9 @@ done
 export PATH="$TOOLS:$PATH"
 export DEPLOY_GTK_VERSION=4
 export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
+# Its own check of the store listing looks up the screenshots online, so a build
+# would depend on the network. CI and the RPM build check the listing offline.
+export LDAI_NO_APPSTREAM=1
 # Lets linuxdeploy run inside containers/CI without FUSE.
 export APPIMAGE_EXTRACT_AND_RUN=1
 

@@ -22,17 +22,24 @@ use pw::stream::{StreamFlags, StreamListener, StreamRc, StreamState};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapProd, HeapRb};
 use spa::pod::Pod;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 pub const RATE: u32 = 48_000;
 pub const OUTPUT_NODE_NAME: &str = "phosphor_mic";
 const OUTPUT_DESCRIPTION: &str = "Phosphor Mic";
 const MAX_BLOCK: usize = 8192;
+/// Least audio kept in reserve between capture and output, in samples (5 ms).
+/// One step of the AI model can take longer than a very small PipeWire buffer.
+const MIN_RESERVE: usize = 256;
+/// "Broken pipe" from errno.h, the same number on every Linux.
+const EPIPE: i32 = 32;
 
 /// The two files of one finished take.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,8 +62,11 @@ pub enum InputState {
     #[default]
     Connecting,
     Running,
+    /// Connected to PipeWire, but no microphone is attached right now.
     Paused,
     Error,
+    /// PipeWire itself isn't reachable. The engine keeps trying.
+    NoServer,
 }
 
 /// Everything the GUI and the audio side share.
@@ -91,6 +101,9 @@ impl Shared {
     }
 }
 
+/// How long to wait between attempts to reach PipeWire.
+const RETRY: Duration = Duration::from_millis(1000);
+
 enum Cmd {
     SetInput(Option<String>),
     SetMonitor(bool),
@@ -123,8 +136,9 @@ impl Engine {
             shutdown: AtomicBool::new(false),
         });
 
-        // ~2 s of (raw, processed) pairs for the recorder.
-        let (rec_prod, rec_cons) = HeapRb::<f32>::new(RATE as usize * 4).split();
+        // ~10 s of (raw, processed) pairs for the recorder, so a busy disk
+        // doesn't punch a hole in the take.
+        let (rec_prod, rec_cons) = HeapRb::<f32>::new(RATE as usize * 20).split();
         let rec_shared = shared.clone();
         let rec_thread = std::thread::Builder::new()
             .name("phosphor-rec".into())
@@ -135,14 +149,7 @@ impl Engine {
         let pw_shared = shared.clone();
         let pw_thread = std::thread::Builder::new()
             .name("phosphor-pw".into())
-            .spawn(move || {
-                if let Err(e) = pw_main(pw_shared.clone(), rx, rec_prod, input) {
-                    *pw_shared.input_state.lock().unwrap() = InputState::Error;
-                    pw_shared.set_message(format!(
-                        "Couldn't connect to PipeWire: {e}. Is PipeWire running?"
-                    ));
-                }
-            })
+            .spawn(move || pw_thread_main(pw_shared, rx, rec_prod, input))
             .expect("spawn pipewire thread");
 
         Engine {
@@ -191,6 +198,10 @@ struct Pipeline {
     dsp: Processor,
     denoiser: Option<Denoiser>,
     denoise_on: bool,
+    /// Delays `raw` by the limiter's look-ahead, so raw and processed takes
+    /// line up to the sample.
+    raw_delay: Vec<f32>,
+    raw_delay_pos: usize,
     out_prod: HeapProd<f32>,
     mon_prod: HeapProd<f32>,
     rec_prod: HeapProd<f32>,
@@ -207,11 +218,13 @@ struct CaptureData {
 struct OutputData {
     cons: ringbuf::HeapCons<f32>,
     scratch: Vec<f32>,
+    primed: bool,
 }
 
 struct MonitorData {
     cons: Arc<Mutex<ringbuf::HeapCons<f32>>>,
     scratch: Vec<f32>,
+    primed: bool,
 }
 
 struct Monitor {
@@ -221,10 +234,16 @@ struct Monitor {
 
 /// Fill a PipeWire output buffer from a ring, padding with silence and
 /// trimming the ring so latency can't build up.
+///
+/// The two sides run in the same cycle but in no fixed order, so a reader that
+/// starts with nothing in reserve drops out the first time the order flips.
+/// It therefore stays silent (`primed` is false) until a reserve has
+/// gathered, at the start and after the microphone went away.
 fn play_from_ring(
     stream: &pw::stream::Stream,
     cons: &mut ringbuf::HeapCons<f32>,
     scratch: &mut [f32],
+    primed: &mut bool,
 ) {
     let Some(mut buffer) = stream.dequeue_buffer() else {
         return;
@@ -242,12 +261,19 @@ fn play_from_ring(
         } else {
             max
         };
-        // Keep latency bounded: never hold more than ~3 cycles.
-        let excess = cons.occupied_len().saturating_sub(n * 3);
+        let reserve = n.max(MIN_RESERVE);
+        // Keep latency bounded: never hold more than two reserves.
+        let excess = cons.occupied_len().saturating_sub(n + reserve * 2);
         if excess > 0 {
             cons.skip(excess);
         }
-        let got = cons.pop_slice(&mut scratch[..n]);
+        *primed = *primed || cons.occupied_len() >= n + reserve;
+        let got = if *primed {
+            cons.pop_slice(&mut scratch[..n])
+        } else {
+            0
+        };
+        *primed = got > 0;
         scratch[got..n].fill(0.0);
         let (frames, _) = bytes.as_chunks_mut::<4>();
         for (dst, s) in frames.iter_mut().zip(&scratch[..n]) {
@@ -289,24 +315,28 @@ fn format_params() -> Vec<u8> {
     .into_inner()
 }
 
-fn pw_main(
+/// What a command from the GUI is handed to while connected.
+type Handler = Box<dyn Fn(Cmd)>;
+
+/// What outlives a single connection to PipeWire.
+struct Session {
+    pipeline: Arc<Mutex<Pipeline>>,
+    /// The microphone the user picked; `None` follows the system default.
+    input: Rc<RefCell<Option<String>>>,
+    /// Whether "Hear yourself" is switched on.
+    monitor: Rc<Cell<bool>>,
+}
+
+/// Thread body: stay connected to PipeWire until told to quit. PipeWire goes
+/// away more often than one would think (package updates, `systemctl --user
+/// restart pipewire`, a crash), and the virtual mic has to come back by itself.
+fn pw_thread_main(
     shared: Arc<Shared>,
-    rx: pw::channel::Receiver<Cmd>,
+    mut rx: pw::channel::Receiver<Cmd>,
     rec_prod: HeapProd<f32>,
-    initial_input: Option<String>,
-) -> Result<(), pw::Error> {
+    input: Option<String>,
+) {
     pw::init();
-    let mainloop = pw::main_loop::MainLoopRc::new(None)?;
-    let context = pw::context::ContextRc::new(&mainloop, None)?;
-    let core = context.connect_rc(None)?;
-    let group = format!("phosphor-mic-{}", std::process::id());
-
-    // ---- ring between capture and output (0.5 s max) ----
-    let (out_prod, out_cons) = HeapRb::<f32>::new(RATE as usize / 2).split();
-
-    // ---- ring for "Hear yourself" (same size) ----
-    let (mon_prod, mon_cons) = HeapRb::<f32>::new(RATE as usize / 2).split();
-    let mon_cons = Arc::new(Mutex::new(mon_cons));
 
     // The AI noise remover: loading the model takes a moment, so do it here,
     // before any audio flows.
@@ -320,18 +350,120 @@ fn pw_main(
             None
         }
     };
+    let dsp = Processor::new(RATE as f32, shared.params.load());
+    let session = Session {
+        pipeline: Arc::new(Mutex::new(Pipeline {
+            raw_delay: vec![0.0; dsp.latency_samples()],
+            raw_delay_pos: 0,
+            dsp,
+            denoiser,
+            denoise_on: false,
+            // Replaced at the start of every connection.
+            mon_prod: HeapRb::new(1).split().0,
+            out_prod: HeapRb::new(1).split().0,
+            rec_prod,
+            raw: vec![0.0; MAX_BLOCK],
+            work: vec![0.0; MAX_BLOCK],
+            pairs: vec![0.0; MAX_BLOCK * 2],
+        })),
+        input: Rc::new(RefCell::new(input)),
+        monitor: Rc::new(Cell::new(false)),
+    };
 
-    let pipeline = Arc::new(Mutex::new(Pipeline {
-        dsp: Processor::new(RATE as f32, shared.params.load()),
-        denoiser,
-        denoise_on: false,
-        mon_prod,
-        out_prod,
-        rec_prod,
-        raw: vec![0.0; MAX_BLOCK],
-        work: vec![0.0; MAX_BLOCK],
-        pairs: vec![0.0; MAX_BLOCK * 2],
-    }));
+    let mut told = false;
+    while !shared.shutdown.load(Ordering::Relaxed) {
+        let (back, result) = pw_session(&shared, rx, &session);
+        rx = back;
+        if shared.shutdown.load(Ordering::Relaxed) {
+            return;
+        }
+        // The connection is gone, and with it every device and link.
+        *shared.input_state.lock().unwrap() = InputState::NoServer;
+        shared.output_in_use.store(false, Ordering::Relaxed);
+        shared.devices.lock().unwrap().clear();
+        shared.devices_gen.fetch_add(1, Ordering::Relaxed);
+        match result {
+            Ok(()) => {
+                eprintln!("phosphor-mic: lost the connection to PipeWire, reconnecting");
+                told = false;
+            }
+            // Said once, not once a second; the window shows the state anyway.
+            Err(e) if !told => {
+                eprintln!("phosphor-mic: can't reach PipeWire ({e}), will keep trying");
+                told = true;
+            }
+            Err(_) => {}
+        }
+        let mut waited = Duration::ZERO;
+        while waited < RETRY && !shared.shutdown.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(50));
+            waited += Duration::from_millis(50);
+        }
+    }
+}
+
+/// One connection to PipeWire, from connecting to losing it (or quitting).
+/// Hands the command receiver back so the next connection can use it.
+fn pw_session(
+    shared: &Arc<Shared>,
+    rx: pw::channel::Receiver<Cmd>,
+    session: &Session,
+) -> (pw::channel::Receiver<Cmd>, Result<(), pw::Error>) {
+    let mainloop = match pw::main_loop::MainLoopRc::new(None) {
+        Ok(m) => m,
+        Err(e) => return (rx, Err(e)),
+    };
+    // Commands go through this slot, so the receiver can be attached (and
+    // handed back) whether or not the rest of the setup works out.
+    let handler: Rc<RefCell<Option<Handler>>> = Rc::new(RefCell::new(None));
+    let h = handler.clone();
+    let attached = rx.attach(mainloop.loop_(), move |cmd| {
+        if let Some(f) = h.borrow().as_ref() {
+            f(cmd);
+        }
+    });
+    let result = pw_main(shared.clone(), &mainloop, session, &handler);
+    handler.borrow_mut().take();
+    (attached.deattach(), result)
+}
+
+fn pw_main(
+    shared: Arc<Shared>,
+    mainloop: &pw::main_loop::MainLoopRc,
+    session: &Session,
+    handler: &RefCell<Option<Handler>>,
+) -> Result<(), pw::Error> {
+    let context = pw::context::ContextRc::new(mainloop, None)?;
+    let core = context.connect_rc(None)?;
+    let group = format!("phosphor-mic-{}", std::process::id());
+
+    // The core object (id 0) reporting a broken pipe means the daemon is gone.
+    let ml = mainloop.clone();
+    let _core_listener = core
+        .add_listener_local()
+        .error(move |id, _seq, res, message| {
+            if id == pw::core::PW_ID_CORE && res == -EPIPE {
+                ml.quit();
+            } else {
+                eprintln!("phosphor-mic: PipeWire error on object {id}: {message} ({res})");
+            }
+        })
+        .register();
+
+    // ---- ring between capture and output (1 s max) ----
+    let (out_prod, out_cons) = HeapRb::<f32>::new(RATE as usize).split();
+
+    // ---- ring for "Hear yourself" (same size) ----
+    let (mon_prod, mon_cons) = HeapRb::<f32>::new(RATE as usize).split();
+    let mon_cons = Arc::new(Mutex::new(mon_cons));
+
+    let pipeline = session.pipeline.clone();
+    {
+        // No stream is running yet, so nothing real-time waits for this.
+        let mut pl = pipeline.lock().unwrap();
+        pl.out_prod = out_prod;
+        pl.mon_prod = mon_prod;
+    }
 
     // ---- output: the virtual microphone ----
     let output = StreamRc::new(
@@ -354,8 +486,9 @@ fn pw_main(
         .add_local_listener_with_user_data(OutputData {
             cons: out_cons,
             scratch: vec![0.0; MAX_BLOCK],
+            primed: false,
         })
-        .process(|stream, d| play_from_ring(stream, &mut d.cons, &mut d.scratch))
+        .process(|stream, d| play_from_ring(stream, &mut d.cons, &mut d.scratch, &mut d.primed))
         .register()?;
 
     let fmt = format_params();
@@ -464,10 +597,18 @@ fn pw_main(
                     } else {
                         pl.denoise_on = false;
                     }
+                    for v in &mut pl.raw[..n] {
+                        std::mem::swap(v, &mut pl.raw_delay[pl.raw_delay_pos]);
+                        pl.raw_delay_pos = (pl.raw_delay_pos + 1) % pl.raw_delay.len();
+                    }
                     pl.dsp.set_params(params);
                     let mut stats = pl.dsp.process(&mut pl.work[..n]);
                     stats.in_peak = in_peak;
                     stats.clipped = in_peak >= 0.999;
+                    if pl.denoiser.as_ref().is_some_and(Denoiser::failed) {
+                        // It passes the sound through untouched from here on.
+                        d.shared.denoise_available.store(false, Ordering::Relaxed);
+                    }
                     stats.noise_gr_db = if params.bypass { 0.0 } else { noise_gr };
                     d.shared.meters.publish(&stats);
                     let _ = pl.out_prod.push_slice(&pl.work[..n]);
@@ -502,7 +643,7 @@ fn pw_main(
         }
     };
     let make_capture = Rc::new(make_capture);
-    make_capture(initial_input)?;
+    make_capture(session.input.borrow().clone())?;
 
     // ---- device list + "is any app using us?" ----
     // A stream reports "running" even with nothing attached, so instead we
@@ -628,11 +769,12 @@ fn pw_main(
                 .add_local_listener_with_user_data(MonitorData {
                     cons: mon_cons.clone(),
                     scratch: vec![0.0; MAX_BLOCK],
+                    primed: false,
                 })
                 .process(|stream, d| {
                     // The ring is only ever held this briefly, by this thread.
                     if let Ok(mut cons) = d.cons.try_lock() {
-                        play_from_ring(stream, &mut cons, &mut d.scratch);
+                        play_from_ring(stream, &mut cons, &mut d.scratch, &mut d.primed);
                     }
                 })
                 .register()?;
@@ -653,24 +795,36 @@ fn pw_main(
         }
     };
 
+    // "Hear yourself" was on when the last connection broke.
+    if session.monitor.get() {
+        if let Err(e) = set_monitor(true) {
+            shared.set_message(format!("Couldn't start listening: {e}"));
+        }
+    }
+
     // ---- commands from the GUI ----
     let ml = mainloop.clone();
     let cmd_shared = shared.clone();
     let mc = make_capture.clone();
-    let _rx = rx.attach(mainloop.loop_(), move |cmd| match cmd {
+    let input = session.input.clone();
+    let want_monitor = session.monitor.clone();
+    *handler.borrow_mut() = Some(Box::new(move |cmd| match cmd {
         Cmd::SetInput(target) => {
+            *input.borrow_mut() = target.clone();
             if let Err(e) = mc(target) {
                 *cmd_shared.input_state.lock().unwrap() = InputState::Error;
                 cmd_shared.set_message(format!("Couldn't open that microphone: {e}"));
             }
         }
         Cmd::SetMonitor(on) => {
+            want_monitor.set(on);
             if let Err(e) = set_monitor(on) {
+                want_monitor.set(false);
                 cmd_shared.set_message(format!("Couldn't start listening: {e}"));
             }
         }
         Cmd::Quit => ml.quit(),
-    });
+    }));
 
     mainloop.run();
 

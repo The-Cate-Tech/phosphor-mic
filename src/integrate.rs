@@ -85,8 +85,13 @@ fn icon_files() -> Vec<(PathBuf, &'static [u8])> {
 }
 
 /// Ask the desktop to notice new launchers/icons right away. Each tool is
-/// optional; missing ones are skipped silently.
+/// optional; missing ones are skipped silently. KDE's can take seconds, so
+/// this runs on its own thread and never holds up the window.
 fn refresh_caches() {
+    std::thread::spawn(refresh_caches_now);
+}
+
+fn refresh_caches_now() {
     let run = |cmd: &str, args: &[&std::ffi::OsStr]| {
         let _ = std::process::Command::new(cmd)
             .args(args)
@@ -118,12 +123,16 @@ pub fn integrated_path() -> Option<PathBuf> {
 }
 
 fn quote_exec(p: &Path) -> String {
-    // Desktop Entry spec: quote, and escape \ " ` $ inside quotes.
+    // Desktop Entry spec: quote, escape \ " ` $ inside quotes, and double
+    // any % (it starts a field code such as %f).
     let s = p.to_string_lossy();
     let mut out = String::from("\"");
     for c in s.chars() {
         if matches!(c, '\\' | '"' | '`' | '$') {
             out.push('\\');
+        }
+        if c == '%' {
+            out.push('%');
         }
         out.push(c);
     }
@@ -151,19 +160,29 @@ pub fn integrate(appimage: &Path) -> std::io::Result<()> {
     let Some(desk) = desktop_file() else {
         return Err(std::io::Error::other("no home data folder"));
     };
+    let mut changed = false;
     for (path, bytes) in icon_files() {
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        std::fs::write(&path, bytes)?;
-    }
-    if let Some(d) = desk.parent() {
-        std::fs::create_dir_all(d)?;
+        changed |= write_if_different(&path, bytes)?;
     }
     // Launcher last, so the menu never shows it before its icon exists.
-    std::fs::write(&desk, desktop_text(appimage))?;
-    refresh_caches();
+    changed |= write_if_different(&desk, desktop_text(appimage).as_bytes())?;
+    if changed {
+        refresh_caches();
+    }
     Ok(())
+}
+
+/// Returns whether anything had to be written, so an ordinary start (where
+/// everything is already in place) touches nothing.
+fn write_if_different(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    if std::fs::read(path).is_ok_and(|old| old == bytes) {
+        return Ok(false);
+    }
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(path, bytes)?;
+    Ok(true)
 }
 
 /// Remove the launcher and icon, but only if we created them.
@@ -195,6 +214,8 @@ mod tests {
             .trim_end()
             .ends_with("X-Phosphor-Mic-AppImage=/home/u/Apps/Phosphor Mic $1.AppImage"));
         assert_eq!(t.matches("Exec=").count(), 2); // Exec + TryExec
+        let t = desktop_text(Path::new("/home/u/100% mine/Mic.AppImage"));
+        assert!(t.contains("Exec=\"/home/u/100%% mine/Mic.AppImage\"\n"));
     }
 
     #[test]

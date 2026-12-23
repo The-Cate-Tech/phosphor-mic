@@ -25,3 +25,19 @@ jobs:
         run: |
           bash build-aux/gen-third-party.sh
           git diff --exit-code THIRD-PARTY.md || { echo "THIRD-PARTY.md is stale: run build-aux/gen-third-party.sh and commit"; exit 1; }
+
+  # The main target. Uses only what Rocky itself ships, Rust included.
+  rocky:
+    runs-on: ubuntu-24.04
+    container: rockylinux/rockylinux:10
+    steps:
+      - name: Build tools and libraries
+        run: |
+          dnf -y install dnf-plugins-core
+          dnf config-manager --set-enabled crb
+          dnf -y install git-core rust cargo gcc clang gtk4-devel libadwaita-devel \
+            pipewire-devel desktop-file-utils appstream
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: desktop-file-validate data/*.desktop
+      - run: appstreamcli validate --no-net data/*.metainfo.xml

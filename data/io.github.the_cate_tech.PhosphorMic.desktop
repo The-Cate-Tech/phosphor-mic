@@ -2,7 +2,7 @@
 Type=Application
 Name=Phosphor Mic
 GenericName=Microphone Tuner
-Comment=Tame pops, room echo, harsh S and level swings with a virtual microphone
+Comment=Make your voice sound clear in calls, streams and recordings
 Exec=phosphor-mic
 Icon=io.github.the_cate_tech.PhosphorMic
 Terminal=false
