@@ -64,6 +64,12 @@ and WirePlumber are real; the kernel, the microphone and the screen are not.
 | Debian 13 (PipeWire 1.4.2) | .deb, built there offline | 28 of 28 |
 | Arch (PipeWire 1.6.12) | package built there from the PKGBUILD, offline | 28 of 28 |
 | Rocky 10.3 without GTK | AppImage | 27 of 27, and the menu entry with its icon |
+| Rocky 10.3, clean | the published, signed 0.1.1 from the public dnf repository | 26 of 27; the same graphics warning |
+| Flatpak runtime (GNOME 50) | Flatpak, installed: virtual mic and recording | works; found the missing-Music-folder bug (fixed after 0.1.1) |
+
+GNOME Software 47 on Rocky 10.3 finds it under "phosphor" and shows its page
+(test copy of the repository); PackageKit, which it installs through, installed
+it and the menu entry started it.
 
 (Rocky has no `xdotool`, so the check that needs it is left out there.)
 

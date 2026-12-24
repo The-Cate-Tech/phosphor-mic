@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+- The Flatpak lost recordings on systems without a Music folder set up. They now go to the app's own folder there; *Menu → Open Recordings Folder* shows where.
+
 ## 0.1.1 — 2026-12-23
 
 A reliability release, tested on Rocky 10.3, Debian 13 and Arch, and the first

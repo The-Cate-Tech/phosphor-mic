@@ -36,10 +36,19 @@ const FLUSH_SECS: u64 = 2;
 const MAX_TAKE_SECS: u64 = 6 * 3600;
 
 pub fn recordings_dir() -> PathBuf {
-    dirs::audio_dir()
+    let dir = dirs::audio_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Phosphor Mic")
+        .join("Phosphor Mic");
+    // Flatpak creates this folder and lets us into it, but only where the
+    // desktop has a Music folder set up. Elsewhere the same path exists only
+    // inside the sandbox and is gone when the app closes, takes included.
+    if std::path::Path::new("/.flatpak-info").exists() && !dir.is_dir() {
+        if let Some(data) = dirs::data_dir() {
+            return data.join("Recordings"); // ~/.var/app/<app id>/data
+        }
+    }
+    dir
 }
 
 fn open_take(rate: u32) -> std::io::Result<Take> {

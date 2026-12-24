@@ -465,6 +465,12 @@ built with Rocky's own Rust. It requires only BaseOS and AppStream packages.
 (found in a clean Rocky 10.3 container). Debian's package requires `libgles2`
 for the same reason. The store listing follows STANDARDS.md in phosphor-packages.
 
+### D-40 · Flatpak: never record into a folder that vanishes (after 0.1.1)
+The sandbox maps `~/Music/Phosphor Mic` only if the desktop has a Music folder
+set up (`user-dirs.dirs`). Without one the path looks normal inside but is
+thrown away on exit, takes included. If the folder isn't there, recordings go
+to the app's own data folder, `~/.var/app/<app id>/data/Recordings`.
+
 ### D-39 · Name, version and author in the window
 A small line at the bottom, outside the scrolling part, so it's always there
 and never in the way: "Phosphor Mic 0.1.1 · By Dennis Godowsky, a.k.a.
