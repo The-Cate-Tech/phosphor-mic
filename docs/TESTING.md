@@ -67,12 +67,14 @@ and WirePlumber are real; the kernel, the microphone and the screen are not.
 
 (Rocky has no `xdotool`, so the check that needs it is left out there.)
 
+In GNOME Shell 49 on Rocky 10.3 (Wayland, no real screen): window, dock icon,
+mouse wheel and *Hear yourself*.
+
 By hand on Rocky's libraries: recording, pausing and saving; a preset called
 "R&B <late> 50%"; both looks; windows down to 400 pixels wide; PipeWire killed
 and restarted while the window was open.
 
-**Not verified:** a real microphone, real voices, real headphones; GNOME Shell
-and KDE Plasma themselves; SELinux enforcing; suspend and resume; Bluetooth
+**Not verified:** a real microphone, real voices, real headphones; KDE Plasma; SELinux enforcing; suspend and resume; Bluetooth
 mics. With PipeWire forced to 128-sample buffers and no realtime priority, a
 2.7 ms gap still turned up now and then on Arch; at the usual 256 there were none.
 

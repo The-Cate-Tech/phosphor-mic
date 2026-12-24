@@ -2,11 +2,11 @@
 Type=Application
 Name=Phosphor Mic
 GenericName=Microphone Tuner
-Comment=Make your voice sound clear in calls, streams and recordings
+Comment=Clean up your voice in calls, streams and recordings
 Exec=phosphor-mic
 Icon=io.github.the_cate_tech.PhosphorMic
 Terminal=false
-Categories=AudioVideo;Audio;
+Categories=AudioVideo;Audio;Recorder;
 Keywords=microphone;mic;voice;audio;pipewire;plosive;de-esser;compressor;streaming;
 StartupNotify=true
 SingleMainWindow=true

@@ -246,7 +246,7 @@ struct Ui {
     monitor_mismatch: Cell<u32>,
     status_row: adw::ActionRow,
     coach_row: adw::ActionRow,
-    coach_icon: gtk::Label,
+    coach_icon: gtk::Box,
     coach: RefCell<Coach>,
     in_meter: Meter,
     out_meter: Meter,
@@ -285,7 +285,7 @@ fn knob_row(
     let row = adw::ActionRow::builder()
         .title(title)
         .subtitle(subtitle)
-        .subtitle_lines(2)
+        .subtitle_lines(3)
         .build();
     let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, range.0, range.1, range.2);
     scale.set_draw_value(false);
@@ -457,9 +457,13 @@ fn build(app: &adw::Application) {
         .subtitle("What apps hear")
         .build();
     out_row.add_suffix(&out_box);
-    // A colored dot, not a themed icon: status icons like "emblem-ok" are
-    // missing from several icon themes and would show as a broken image.
-    let coach_icon = gtk::Label::new(Some("●"));
+    // A dot drawn with CSS. Not a themed icon: status icons like "emblem-ok"
+    // are missing from several icon themes. Not the character either: a stock
+    // Rocky has no font with it and shows an empty box.
+    let coach_icon = gtk::Box::builder()
+        .valign(gtk::Align::Center)
+        .css_classes(["phosphor-dot"])
+        .build();
     coach_icon.add_css_class("success");
     let coach_row = adw::ActionRow::builder()
         .title("Listening…")
@@ -1241,7 +1245,7 @@ impl Ui {
         } else if paused {
             format!("PAUSED {}", fmt_time(frames))
         } else {
-            format!("● REC {}", fmt_time(frames))
+            format!("REC {}", fmt_time(frames))
         };
         if self.rec_label.text() != text {
             self.rec_label.set_text(&text);

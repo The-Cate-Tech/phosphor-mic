@@ -12,7 +12,7 @@
 Name:           phosphor-mic
 Version:        0.1.1
 Release:        1%{?dist}
-Summary:        Virtual microphone that cleans up your voice
+Summary:        Clean up your voice in real time
 # The app is GPL-3.0-or-later. The rest are the Rust crates and the noise
 # model compiled into it; THIRD-PARTY.md lists each one.
 License:        GPL-3.0-or-later AND MIT AND Apache-2.0 AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception) AND BSD-3-Clause AND ISC AND Zlib AND CC0-1.0 AND MPL-2.0 AND Unicode-3.0
@@ -71,7 +71,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 
 %files
 %license LICENSE THIRD-PARTY.md TRADEMARKS.md
-%doc README.md CHANGELOG.md docs/DECISIONS.md docs/LICENSING.md docs/TESTING.md
+%doc README.md CHANGELOG.md SECURITY.md docs/DECISIONS.md docs/LICENSING.md docs/TESTING.md
 %{_bindir}/phosphor-mic
 %{_datadir}/applications/%{app_id}.desktop
 %{_metainfodir}/%{app_id}.metainfo.xml

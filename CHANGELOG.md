@@ -24,6 +24,7 @@ one with an **RPM**.
 - The "Steady background noise" tip could never appear with large audio buffers.
 - Messages with `&` or `<` in them, such as a preset called "R&B", came up blank.
 - Two microphones of the same model had the same name; an unplugged one showed a technical name.
+- The status dot was an empty box where no installed font has that character, as on a stock Rocky.
 - Names were chopped up in small windows.
 - `raw.wav` and `processed.wav` were 1.5 ms apart. They now line up to the sample, and switching *Processing* no longer jumps.
 - Mistyped command-line options are refused instead of quietly opening the window.
