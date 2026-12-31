@@ -19,7 +19,7 @@ voice sounds.
 | Room echo between words (D-09) | the expander shortens a decay tail |
 | Room echo inside words (D-41) | at zero the sound comes back unchanged, exactly 512 samples late, and the untouched copy stays lined up with it; a room's dying tail is turned down by 8 to 15 dB while steady sound loses under 3.5 dB; told the room is dry, it leaves the same tail alone |
 | Tune to my room (D-42) | a clap gives the decay time of 0.3, 0.6 and 0.9 s rooms within 20%; speech alone gives it within 35%; silence is reported as "no voice" and changes no setting; a quiet voice gets more gain, a loud fan more noise removal, and clipping is called out and never boosted |
-| Check for Updates (D-43) | dnf's answers are understood: newest, update ready, error, and a repository it skipped (which must never read as "newest") |
+| Check for Updates (D-43) | PackageKit's and dnf's answers are understood: newest, update ready, error, other packages' updates, and a repository dnf skipped (which must never read as "newest") |
 | Harsh S | the de-esser reacts to sibilance only |
 | Level swings | the leveler narrows the gap between loud and quiet |
 | Rumble cut | low hum removed |
@@ -74,6 +74,34 @@ reason to listen, not a replacement for it.
 7. Save a preset; it appears under Starting point marked "(yours)".
 8. Menu → Use System Colors switches the look; Remove from Applications Menu
    takes the launcher out.
+
+## Verified for 0.2.1 (2026-12-31)
+
+Run by Claude in containers on a 2-core cloud machine. Dennis has not tested
+this version. Only the update check changed since 0.2.0.
+
+| What | Result |
+|---|---|
+| Unit tests | 33 of 33, on Ubuntu 24.04 and inside the Rocky 10.3 RPM build |
+| RPM built offline from the vendored tarball, installed on a clean Rocky 10.3, `tests/e2e.py` with the window | 29 of 29 |
+| Store listing | `phosphor-packages audit` passes |
+| The two commands the update check runs, by hand, on Rocky 10.3 as an ordinary account, 0.1.1 installed, signed test repository offering 0.2.0 | `pkcon -p get-updates`: "Available phosphor-mic-0.2.0-1.el10.x86_64 (phosphor)", exit 0. `dnf -q --assumeno check-update`: exit 0 and no update, with dnf's key message on stderr, which the app reads as "couldn't check" |
+| How Phosphor Mic looks in KDE Discover 6.7.5 on Rocky 10.3 (from EPEL) | found by name and summary. With the repository's icon file as it is published today: a generic icon. With the icon file in the layout libappstream accepts: the app's own icon. That fix belongs in the phosphor-packages repository tool and isn't made yet |
+
+One earlier run of the end-to-end checks showed a 5 ms gap in the raw
+recording while another test container was busy on the same two cores; with
+the machine idle it passed.
+
+**Not tested:**
+
+* The menu item clicked in the window with a repository present.
+* `plasma-discover --mode update` (opening Discover's updates page), and a
+  KDE desktop as a whole: Discover was opened alone under a virtual display.
+* Screenshots in Discover: it had no network in the test.
+* Fedora. Debian and Arch packages of 0.2.1 (the change is RPM-only code).
+* Everything listed as not tested for 0.2.0 below still stands.
+
+
 
 ## Verified for 0.2.0 (2026-12-30)
 

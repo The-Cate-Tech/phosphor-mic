@@ -768,8 +768,38 @@ fn update_from_dnf(
     }
 }
 
-/// Ask the Phosphor repository (never GitHub: the repository is what Software
-/// installs from, and the two can differ). Needs no password; installs nothing.
+/// What `pkcon -p get-updates` said about us. PackageKit is the system service
+/// behind GNOME Software and KDE Discover; it uses dnf's own library and
+/// already holds the repositories' keys, so an ordinary account gets a real
+/// answer from it. It exits with 5 when nothing is waiting, and prints one
+/// "Kind  name-version-release.arch (repository)" line per update.
+fn update_from_packagekit(code: Option<i32>, stdout: &str) -> Result<Option<String>, NoAnswer> {
+    match code {
+        Some(5) => Ok(None),
+        Some(0) => Ok(stdout.split_whitespace().find_map(|t| {
+            let v = t.strip_prefix("phosphor-mic-")?;
+            v.starts_with(|c: char| c.is_ascii_digit())
+                .then(|| v.rsplit_once('.').map_or(v, |(ver, _arch)| ver).to_string())
+        })),
+        _ => Err(NoAnswer::Failed),
+    }
+}
+
+/// Is a newer package waiting? Asks the system's package service first and
+/// plain dnf where that isn't running (D-43). Never GitHub: the repository is
+/// what the software app installs from, and the two can differ. Needs no
+/// password, accepts no keys, installs nothing.
+fn ask_system() -> Result<Option<String>, NoAnswer> {
+    let pk = std::process::Command::new("pkcon")
+        .args(["-p", "get-updates"])
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| NoAnswer::Failed)
+        .and_then(|o| update_from_packagekit(o.status.code(), &String::from_utf8_lossy(&o.stdout)));
+    pk.or_else(|_| ask_dnf())
+}
+
 fn ask_dnf() -> Result<Option<String>, NoAnswer> {
     let run = |repos: &[&str]| {
         std::process::Command::new("dnf")
@@ -788,17 +818,22 @@ fn ask_dnf() -> Result<Option<String>, NoAnswer> {
                 )
             })
     };
-    run(&["--disablerepo=*", "--enablerepo=phosphor"]).or_else(|e| match e {
-        NoAnswer::Unreadable => Err(e),
-        NoAnswer::Failed => run(&[]),
-    })
+    // All enabled repositories: the package may come from the Phosphor
+    // repository today and from a distribution's own tomorrow.
+    run(&[])
 }
 
+/// The software app's updates page: Discover on KDE, GNOME Software elsewhere,
+/// whichever of the two is installed.
 fn open_software(ui: &Rc<Ui>) {
-    let opened = std::process::Command::new("gnome-software")
-        .arg("--mode=updates")
-        .spawn()
-        .is_ok();
+    let gnome: (&str, &[&str]) = ("gnome-software", &["--mode=updates"]);
+    let kde: (&str, &[&str]) = ("plasma-discover", &["--mode", "update"]);
+    let on_kde =
+        std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
+    let order = if on_kde { [kde, gnome] } else { [gnome, kde] };
+    let opened = order
+        .iter()
+        .any(|(app, args)| std::process::Command::new(app).args(*args).spawn().is_ok());
     if !opened {
         ui.toasts.add_toast(toast(
             "To install it, run in a terminal: sudo dnf upgrade phosphor-mic",
@@ -811,7 +846,7 @@ impl Ui {
         self.toasts.add_toast(toast("Checking for updates…"));
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            let t = match gio::spawn_blocking(ask_dnf).await {
+            let t = match gio::spawn_blocking(ask_system).await {
                 Ok(Ok(None)) => toast(&format!("Phosphor Mic {VERSION} is the newest version")),
                 Ok(Ok(Some(v))) => {
                     let t = toast_with_button(
@@ -825,7 +860,7 @@ impl Ui {
                 }
                 Ok(Err(NoAnswer::Unreadable)) => {
                     let t = toast_with_button(
-                        "Couldn’t check from this account. Software shows any update.",
+                        "Couldn’t check from this account. Your software app shows any update.",
                         "Open Software",
                         10,
                     );
@@ -1754,6 +1789,23 @@ mod tests {
             Err(NoAnswer::Failed)
         );
         assert_eq!(update_from_dnf(None, "", ""), Err(NoAnswer::Failed));
+        assert_eq!(
+            update_from_packagekit(Some(5), "There are no updates available at this time.\n"),
+            Ok(None)
+        );
+        assert_eq!(
+            update_from_packagekit(
+                Some(0),
+                "Results:\nAvailable    phosphor-mic-0.2.1-1.el10.x86_64 (phosphor)\n"
+            ),
+            Ok(Some("0.2.1-1.el10".into()))
+        );
+        // Other packages' updates, and a package that only starts with our name, aren't ours.
+        assert_eq!(
+            update_from_packagekit(Some(0), "Security  bash-5.2-1.el10.x86_64 (baseos)\nAvailable phosphor-mic-extras-1.0-1.noarch (x)\n"),
+            Ok(None)
+        );
+        assert_eq!(update_from_packagekit(Some(7), ""), Err(NoAnswer::Failed));
         // An ordinary account on a signed repository: dnf skips it and still exits with 0.
         assert_eq!(
             update_from_dnf(

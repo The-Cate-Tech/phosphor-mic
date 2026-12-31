@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Dennis Walter Godowsky
 # Maintainer: Dennis Walter Godowsky (Cate-Tech)
 pkgname=phosphor-mic
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Virtual microphone that cleans up your voice (Phosphor suite)"
 arch=('x86_64')

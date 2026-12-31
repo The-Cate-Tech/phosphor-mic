@@ -109,9 +109,9 @@ Or install a `phosphor-mic.flatpak` bundle from Releases:
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.2.0-x86_64.AppImage
-chmod +x Phosphor-Mic-0.2.0-x86_64.AppImage
-./Phosphor-Mic-0.2.0-x86_64.AppImage
+curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.2.1-x86_64.AppImage
+chmod +x Phosphor-Mic-0.2.1-x86_64.AppImage
+./Phosphor-Mic-0.2.1-x86_64.AppImage
 ```
 
 Or download it from the [Releases page](https://github.com/The-Cate-Tech/phosphor-mic/releases),

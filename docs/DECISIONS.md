@@ -551,33 +551,45 @@ a room): it measures the speakers' position, not the mouth's, and many people
 here are on headphones. Measuring continuously in the background: surprising,
 and a wizard run once is easier to trust.
 
-### D-43 · Check for Updates asks the repository (0.2.0)
-Suite standard: when running from the RPM, the menu's Check for Updates runs
-`dnf check-update` against the Phosphor repository (never GitHub, which can be
-ahead of it), reports the version, and opens Software to install. The app
-itself never installs anything and needs no password. Hidden in the AppImage,
-the Flatpak and source builds, which update by other means.
+### D-43 · Check for Updates asks the system's package service (0.2.1)
+When running from the RPM, the menu's Check for Updates says whether a newer
+package is waiting and opens the software app to install it. The app itself
+never installs anything, never accepts a signing key and needs no password.
+Hidden in the AppImage, the Flatpak and source builds, which update by other
+means. (0.2.0 shipped with dnf alone, and with the "couldn't check" answer
+described below.) It never asks GitHub, which can be ahead of the repository.
 
-**A gap in the standard command, found while testing this (2026-12-30).** On
-Rocky 10.3, with 0.1.1 installed and a signed test repository holding 0.2.0,
-the command run by an ordinary account exited with 0 and printed no update:
-the wrong answer. Each account has its own dnf cache; the repository's key
-isn't in it, `--assumeno` declines to add it, and dnf then skips the
-repository and still reports success. Run as root with the key in place, the
-same command answered 100 and "0.2.0-1.el10". The live Phosphor repository
-behaved the same way for an ordinary account.
+**Who it asks.** PackageKit first (`pkcon -p get-updates`), then plain dnf
+(`dnf check-update`, all enabled repositories) where PackageKit isn't running.
 
-* Chosen for now: never turn that into "newest". When dnf's messages show it
-  skipped the repository, the app says it couldn't check from this account
-  and offers to open Software, which reads the repository through the system
-  service and does have the key.
-* Not done, Dennis's call because it's a suite rule: letting the check accept
-  the key (`-y`) so it gives a real answer. The key file is installed by the
-  signed `phosphor-repo` package, so little is added, but the suite's rule is
-  that helpers never hand dnf `-y`.
-* So today most people who click it will be sent to Software instead of
-  getting a version number. Every app that follows the standard is likely
-  affected the same way; only Mic was tested here.
+* PackageKit is the system service behind GNOME Software and KDE Discover. On
+  RHEL, Rocky and Fedora it uses dnf's own library, the same repository files
+  and the same keys, so its answer is the one the software app will show. It
+  works for whichever repository the package came from: the Phosphor
+  repository today, a distribution's own later.
+* Why not dnf alone, as the suite standard said until now: found on
+  2026-12-30 on Rocky 10.3, with 0.1.1 installed and a signed test repository
+  holding 0.2.0. Run by an ordinary account, `dnf -q --assumeno check-update`
+  exited with 0 and showed no update. Each account has its own dnf cache, the
+  repository's key isn't in it, `--assumeno` declines to add it, and dnf skips
+  the repository and still reports success. The live Phosphor repository
+  behaved the same. `pkcon get-updates`, same account, same repository:
+  "phosphor-mic-0.2.0-1.el10.x86_64 (phosphor)".
+* Rejected: letting dnf accept the key (`-y`). An app must not accept a
+  signing key for the person, and it would still be tied to one repository's
+  name.
+* When only dnf is there and it skipped a repository, the app says it
+  couldn't check, never "newest".
+
+**What it costs.** PackageKit answers from its cache, so the answer is as
+fresh as the last refresh (the `phosphor-repo` package refreshes hourly; the
+software apps refresh on their own timers). The app doesn't force a refresh:
+that can ask for a password on a locked-down PC, and an app that only looks
+must not do that.
+
+**Opening the software app.** Discover (`plasma-discover --mode update`) on
+KDE, GNOME Software (`gnome-software --mode=updates`) elsewhere, whichever is
+installed; with neither, the `sudo dnf upgrade` line.
 
 ### D-39 · Name, version and author in the window
 A small line at the bottom, outside the scrolling part, so it's always there

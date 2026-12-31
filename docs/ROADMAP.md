@@ -1,6 +1,6 @@
 # Roadmap
 
-Released: **0.1.0** (2026-12-21). Current: **0.2.0** (Tune to my room, echo inside words). Every item below gets its own numbered entry
+Released: **0.1.0** (2026-12-21). Current: **0.2.0** (Tune to my room, echo inside words); **0.2.1** is on main, not released. Every item below gets its own numbered entry
 in [DECISIONS.md](DECISIONS.md) when it's built.
 
 ## Next

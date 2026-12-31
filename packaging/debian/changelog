@@ -1,3 +1,9 @@
+phosphor-mic (0.2.1) unstable; urgency=medium
+
+  * Check for Updates asks PackageKit; opens Discover on KDE.
+
+ -- Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com>  Thu, 31 Dec 2026 00:00:00 +0000
+
 phosphor-mic (0.2.0) unstable; urgency=medium
 
   * Tune to my room and room echo reduction inside words. See CHANGELOG.md.

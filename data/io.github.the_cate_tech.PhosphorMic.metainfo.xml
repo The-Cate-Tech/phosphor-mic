@@ -71,6 +71,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.2.1" date="2026-12-31">
+      <description>
+        <p>Check for Updates now asks the system's package service, so it gives a real answer on every account, and opens Discover on KDE.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-30">
       <description>
         <p>For rooms that aren’t studios. Tune to my room measures your room and your voice in half a minute and sets every slider, and Room echo now works inside words, not only in the pauses.</p>
