@@ -19,8 +19,12 @@ pub struct Params {
     pub noise: f32,
     /// Plosive ("P"/"B" pop) suppression amount.
     pub pops: f32,
-    /// Room tail / echo reduction amount (downward expansion between words).
+    /// Room echo reduction amount: inside words (dereverb.rs) and between
+    /// them (downward expansion).
     pub room: f32,
+    /// How long the room rings, in seconds (the time its echo takes to fall
+    /// by 60 dB). Measured by "Tune to my room"; 0.5 until then.
+    pub room_secs: f32,
     /// Sibilance ("harsh S") reduction amount.
     pub harsh_s: f32,
     /// Level-swing smoothing amount (compressor with auto make-up).
@@ -53,6 +57,7 @@ impl Params {
         self.noise = c(self.noise, 0.0, 1.0, 0.0);
         self.pops = c(self.pops, 0.0, 1.0, 0.5);
         self.room = c(self.room, 0.0, 1.0, 0.4);
+        self.room_secs = c(self.room_secs, 0.1, 2.0, 0.5);
         self.harsh_s = c(self.harsh_s, 0.0, 1.0, 0.3);
         self.leveler = c(self.leveler, 0.0, 1.0, 0.4);
         self.output_gain_db = c(self.output_gain_db, -12.0, 12.0, 0.0);
@@ -111,6 +116,7 @@ impl Preset {
             noise: 0.5,
             pops: 0.5,
             room: 0.4,
+            room_secs: 0.5,
             harsh_s: 0.3,
             leveler: 0.4,
             output_gain_db: 0.0,
@@ -164,7 +170,7 @@ impl Preset {
 /// Lock-free parameter mailbox. The GUI stores, the audio thread loads.
 /// f32 values travel as their bit patterns in `AtomicU32`s.
 pub struct SharedParams {
-    fields: [AtomicU32; 8],
+    fields: [AtomicU32; 9],
     bypass: AtomicBool,
 }
 
@@ -189,6 +195,7 @@ impl SharedParams {
             p.leveler,
             p.output_gain_db,
             p.noise,
+            p.room_secs,
         ];
         for (slot, v) in self.fields.iter().zip(vals) {
             slot.store(v.to_bits(), Ordering::Relaxed);
@@ -207,6 +214,7 @@ impl SharedParams {
             leveler: f(5),
             output_gain_db: f(6),
             noise: f(7),
+            room_secs: f(8),
             bypass: self.bypass.load(Ordering::Relaxed),
         }
     }

@@ -17,9 +17,10 @@ third-party components with versions is [THIRD-PARTY.md](../THIRD-PARTY.md).
 
 | Component | Licence | How it's used |
 |---|---|---|
-| Rust crates (164 compiled in at 0.1.0) | MIT / Apache-2.0 / BSD / Zlib / CC0 / MPL-2.0 and similar | statically linked; every crate checked against a reviewed allow-list (D-18) |
+| Rust crates (165 compiled in at 0.2.0) | MIT / Apache-2.0 / BSD / Zlib / CC0 / MPL-2.0 and similar | statically linked; every crate checked against a reviewed allow-list (D-18) |
 | DeepFilterNet3 model and `deep-filter-rt` (Hendrik Schröter) | MIT OR Apache-2.0 | the Background noise slider; model compiled into the binary, nothing downloaded (D-30) |
 | tract (Sonos) | MIT OR Apache-2.0 | runs the model on the CPU |
+| The echo stage (`src/dereverb.rs`) | GPL-3.0-or-later, our own code | written from the method as published by Lebart, Boucher and Denbigh in 2001; no code from any other project. Its FFT is the `realfft` crate (MIT OR Apache-2.0), which the noise model already brought in (D-41) |
 | `option-ext` | MPL-2.0 | compatible: it carries no "Incompatible With Secondary Licenses" notice (D-18) |
 
 `build-aux/gen-third-party.sh` regenerates the crate tables from Cargo.lock
@@ -55,6 +56,14 @@ AppImage (LGPL-2.1 §6).
 
 ## Privacy
 
-No network code. Nothing is downloaded at run time, and no audio leaves the
-machine. Recordings go to `~/Music/Phosphor Mic/`, settings to
-`~/.config/phosphor-mic/settings.json`.
+The program has no network code of its own. Nothing is downloaded at run time,
+and no audio leaves the machine. Recordings go to `~/Music/Phosphor Mic/`,
+settings to `~/.config/phosphor-mic/settings.json`.
+
+* **Tune to my room** keeps its three short recordings in memory for the half
+  minute it runs and then drops them. One number is saved in the settings
+  file: how long the room rings.
+* **Check for Updates** (RPM installs only, and only when you click it) starts
+  your system's own `dnf`, which asks the software repositories your system is
+  set up with whether a newer package exists. That is the same request a system
+  update makes. Phosphor Mic sends nothing itself.

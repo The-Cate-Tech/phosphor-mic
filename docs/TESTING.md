@@ -7,7 +7,7 @@
 - The licence check: THIRD-PARTY.md must match what
   `build-aux/gen-third-party.sh` generates from Cargo.lock.
 
-### The unit tests (25)
+### The unit tests (33)
 
 All DSP tests use synthetic signals, so they prove behaviour, not how a real
 voice sounds.
@@ -16,7 +16,10 @@ voice sounds.
 |---|---|
 | Chain safety | output never exceeds the −1 dBFS ceiling or goes NaN; bypass passes the signal unchanged; the Clean preset is near-transparent in band |
 | Pops (D-10) | low burst cut but a speech-like tone isn't; a pop running into a vowel is still cut; a deep voice with proximity effect isn't mistaken for a pop; pop detection expires |
-| Room echo (D-09) | the expander shortens a decay tail |
+| Room echo between words (D-09) | the expander shortens a decay tail |
+| Room echo inside words (D-41) | at zero the sound comes back unchanged, exactly 512 samples late, and the untouched copy stays lined up with it; a room's dying tail is turned down by 8 to 15 dB while steady sound loses under 3.5 dB; told the room is dry, it leaves the same tail alone |
+| Tune to my room (D-42) | a clap gives the decay time of 0.3, 0.6 and 0.9 s rooms within 20%; speech alone gives it within 35%; silence is reported as "no voice" and changes no setting; a quiet voice gets more gain, a loud fan more noise removal, and clipping is called out and never boosted |
+| Check for Updates (D-43) | dnf's answers are understood: newest, update ready, error, and a repository it skipped (which must never read as "newest") |
 | Harsh S | the de-esser reacts to sibilance only |
 | Level swings | the leveler narrows the gap between loud and quiet |
 | Rumble cut | low hum removed |
@@ -34,7 +37,24 @@ microphone: sound arrives without gaps, CPU use, recordings are valid while
 running and after Ctrl+C, raw and processed line up, no feedback as the system
 default, unplugging and replugging, a PipeWire restart, buffers from 256 to
 8192 samples, starting before PipeWire, and the window including a logout
-during a recording. Run in clean containers before each release.
+during a recording. Since 0.2.0 also: raw and processed still line up with
+noise removal and room echo both on, and `--measure` finds a 0.6 s room from
+speech. Run in clean containers before each release.
+
+## The room bench (`tests/room_bench.py`)
+
+How much Room echo helps, as numbers. Three voices (one real recording, two
+synthesized) are placed in three simulated rooms (image-source method: a
+bedroom ringing 0.35 s, an office 0.6 s, an empty room 0.9 s) at 25 and 60 cm
+from the microphone, and run through `phosphor-mic --process` with Room echo at
+0 and at a setting, everything else off. Each result is compared with the
+voice carrying only its first 50 ms of reflections. Results for 0.2.0 are in
+DECISIONS.md D-41. It needs Python packages that aren't part of the build, so
+it's run by hand, not in CI.
+
+**What it can't tell you:** how it sounds. Simulated rooms have no furniture,
+no desk under the microphone and no real microphone. Scores going up is a
+reason to listen, not a replacement for it.
 
 ## By hand, before a release (on Petra)
 
@@ -44,13 +64,51 @@ during a recording. Run in clean containers before each release.
    **Phosphor Mic** as the microphone in OBS or a browser. The "in use" status
    flips when the app connects.
 3. With headphones, turn on **Hear yourself**; flip **Processing** to compare.
-4. Each slider does what its subtitle says: a hard "p" for Pops, a hand clap
+4. **Tune to my room** in your real room: does what it says about the room,
+   your level and your pops match what you hear? Then *Use These Settings*,
+   and compare with **Processing** off. Try it far from the mic and close.
+5. Each slider does what its subtitle says: a hard "p" for Pops, a hand clap
    for Room echo, a fan for Background noise.
-5. Record 10 s, pause, resume, stop: `raw.wav` and `processed.wav` appear in
+6. Record 10 s, pause, resume, stop: `raw.wav` and `processed.wav` appear in
    `~/Music/Phosphor Mic/`, with the pause left out.
-6. Save a preset; it appears under Starting point marked "(yours)".
-7. Menu → Use System Colors switches the look; Remove from Applications Menu
+7. Save a preset; it appears under Starting point marked "(yours)".
+8. Menu → Use System Colors switches the look; Remove from Applications Menu
    takes the launcher out.
+
+## Verified for 0.2.0 (2026-12-30)
+
+Everything below was run by Claude in containers on a 2-core cloud machine.
+**Nobody has listened to it yet, and it has not been run in a real room with a
+real microphone.** Dennis has not tested this version.
+
+| What | Result |
+|---|---|
+| Unit tests | 33 of 33, on Ubuntu 24.04, and inside the Rocky 10.3, Debian 13 and Arch package builds |
+| Packages built offline from the vendored tarball | RPM (Rocky 10.3), .deb (Debian 13), Arch package |
+| `tests/e2e.py` on a clean install of each package, with the window | Rocky 10.3: 29 of 29 (PipeWire 1.4.11). Debian 13: 30 of 30 (1.4.2). Arch: 30 of 30 (1.6.12) |
+| Tune to my room, the whole dialog, clicked through | under Xvfb on Rocky's GTK 4.16, and in GNOME Shell 49 on Rocky 10.3 with a simulated office (0.6 s, mic at 60 cm) played into a virtual microphone: it said "Strong echo", set Room echo to 85%, and *Use These Settings* moved the sliders and saved |
+| Room bench, Room echo alone, 18 cases | see D-41: intelligibility score up 0.033 on average at 100%, from no change in a bedroom close to the mic to +0.066 in an empty room at 60 cm |
+| Store listing | `appstreamcli validate` passes; `phosphor-packages audit` passes once the new screenshot is on GitHub (it fetches it) |
+| Check for Updates with real dnf on Rocky 10.3 | 0.1.1 installed, signed test repository with 0.2.0: root gets "0.2.0-1.el10"; an ordinary account gets dnf's silent skip, which the app now reports as "couldn't check" (D-43) |
+
+The Debian and Arch packages were built and tested one change before the
+final one; that change touched only the RPM's update check. The Rocky RPM was
+rebuilt and re-run after it.
+
+One Rocky run showed two gaps of 5 ms at a 256-sample buffer while a package
+build was using both CPU cores; with the machine idle it passed.
+
+**Not tested:**
+
+* Any real room, real microphone or real voice in a room. The rooms are
+  simulated; one of the three voices is a real recording, two are synthesized.
+* How it sounds. No one has listened to the echo stage. Scores are not ears.
+* The clap step with a real clap (tested with a simulated one).
+* What Tune to my room advises after its thresholds were last adjusted, across
+  all the simulated rooms; only the office case above was re-run.
+* The AppImage and the Flatpak of 0.2.0 (GitHub builds them from the tag).
+* RHEL 10 itself (Rocky 10.3 stands in for it).
+* Check for Updates clicked in the window on a PC with the real repository.
 
 ## Verified for 0.1.1 (2026-12-23)
 

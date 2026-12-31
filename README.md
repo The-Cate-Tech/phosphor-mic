@@ -10,10 +10,19 @@ Instead of a wall of plugins, you get one slider per thing you can hear:
 |---|---|---|
 | **Background noise** | AI noise removal (DeepFilterNet3) running on your CPU: fans, hiss, keyboards, traffic. Measured about 24 dB quieter on test speech. Adds 40 ms of delay while on | Remove room echo: it's a noise remover, and takes only about 2 dB off reverb |
 | **Pops** | Dynamic low-cut that engages only while a plosive burst dominates the low end, then holds ~45 ms into the vowel | Restore a consonant the pop buried. A pop filter or foam still wins. |
-| **Room echo** | Downward expander keyed to your recent speech level: shortens the ring *between* words and drops the noise floor in pauses | Remove reflections that overlap the words themselves |
+| **Room echo** | Estimates the room's fading echo from how long the room rings and turns it down, inside words and between them. Measured on simulated rooms: clearer speech in every echoey case, most in the worst ones. Adds 11 ms of delay while on | Turn a bare room into a booth, or remove the first reflections off a desk or wall. Halving your distance to the mic does about three times as much |
 | **Harsh S** | De-esser: turns down everything above 4.5 kHz while a 7 kHz band dominates | Fix a harsh mic or a bad EQ |
 | **Level swings** | Soft-knee RMS leveler with automatic make-up gain | Rescue a signal that's buried in noise |
 | **Rumble cut** | 24 dB/oct high-pass, 40–160 Hz | |
+
+**Tune to my room** sets all of that for you. Stay quiet for three seconds,
+read one sentence, clap once: Phosphor Mic measures the room's noise, how long
+the room rings, your level, your pops and your S sounds, sets every slider to
+match, and says plainly what only you can fix (a gain knob set too high, a
+microphone too far away, a bare room). Nothing is saved to disk. Run it again
+when you move the microphone or change rooms.
+
+![Tune to my room: what was measured, what was set, and what only you can fix](docs/screenshots/tune.png)
 
 **Hear yourself** plays the result in your headphones while you tune, and the
 **Processing** switch right under it flips to the raw mic to compare.
@@ -45,7 +54,8 @@ point*, marked "(yours)".
 | Ctrl+Q | Quit |
 
 Without Background noise, the chain adds about 1.5 ms plus two PipeWire
-buffers (12 ms at the usual 256 samples). With it, 40 ms more. Everything runs on one CPU core (the AI model
+buffers (12 ms at the usual 256 samples). Room echo adds 11 ms and Background
+noise 40 ms while they are above zero. Everything runs on one CPU core (the AI model
 takes a few percent of it): no GPU needed, nothing downloaded, and no audio
 ever leaves your machine.
 
@@ -59,6 +69,11 @@ Software can't make a bad source sound good. The order of impact is:
 4. Then this app.
 
 ![Phosphor Mic: live levels, a plain-language tip and one slider per problem](docs/screenshots/main.png)
+
+These numbers are from simulated rooms, not real ones: with Room echo at 100%,
+a voice 60 cm from the microphone in an empty room scored 0.70 instead of 0.63
+for intelligibility. The same voice at 25 cm scored 0.81 with no processing at
+all. Get closer first.
 
 ## Install
 
@@ -94,9 +109,9 @@ Or install a `phosphor-mic.flatpak` bundle from Releases:
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.1.1-x86_64.AppImage
-chmod +x Phosphor-Mic-0.1.1-x86_64.AppImage
-./Phosphor-Mic-0.1.1-x86_64.AppImage
+curl -LO https://github.com/The-Cate-Tech/phosphor-mic/releases/latest/download/Phosphor-Mic-0.2.0-x86_64.AppImage
+chmod +x Phosphor-Mic-0.2.0-x86_64.AppImage
+./Phosphor-Mic-0.2.0-x86_64.AppImage
 ```
 
 Or download it from the [Releases page](https://github.com/The-Cate-Tech/phosphor-mic/releases),
@@ -129,7 +144,8 @@ AppImage.
 ## Use
 
 1. Open Phosphor Mic. Under **Input**, pick your actual mic (not "System default").
-2. Pick a **Starting point** that matches your mic.
+2. Press **Start** next to *Tune to my room* and follow the three steps. (Or
+   pick a **Starting point** that matches your mic and set things by ear.)
 3. In your app (OBS: *Audio Input Capture*, browser, Discord), choose **Phosphor Mic** as the microphone.
 4. Talk, watch the meters and the coach line, and turn up only what you hear.
    Flip **Processing** off and on to compare.
@@ -148,6 +164,8 @@ kept valid while they run, so a crash or a logout doesn't cost you the take.
 phosphor-mic --process in.wav out.wav --preset sm7b   # offline, no PipeWire
 phosphor-mic --headless --input <node.name> --preset sm7b
 phosphor-mic --headless --record --seconds 60          # timed raw+processed take; Ctrl+C saves it early
+phosphor-mic --process in.wav out.wav --room-seconds 0.7   # a room that rings for 0.7 s
+phosphor-mic --measure quiet.wav speech.wav clap.wav   # what "Tune to my room" would say (48 kHz files)
 ```
 
 `pw-cli ls Node | grep node.name` lists input node names. Presets: `sm7b`,
@@ -158,7 +176,7 @@ Settings live in `~/.config/phosphor-mic/settings.json`.
 ## How it works
 
 ```
-mic ──► capture stream ──► [AI noise removal → gain → rumble → pops → room → de-ess → leveler → gain → limiter] ──► ring ──► "Phosphor Mic" (Audio/Source)
+mic ──► capture stream ──► [AI noise removal → room echo → gain → rumble → pops → room → de-ess → leveler → gain → limiter] ──► ring ──► "Phosphor Mic" (Audio/Source)
                                        │
                                        └─► raw + processed ──► recorder thread ──► WAV
 ```
@@ -167,7 +185,10 @@ mic ──► capture stream ──► [AI noise removal → gain → rumble →
 * `src/engine.rs`: two PipeWire streams in one node group (same clock), registry watching for mics and for apps linked to the output.
 * `src/ui.rs`: GTK 4 + libadwaita.
 * `src/denoise.rs`: the AI noise remover (DeepFilterNet3 via `deep-filter-rt` and tract).
+* `src/dereverb.rs`: the echo inside words (a late-reverberation suppressor; DECISIONS.md D-41).
+* `src/tune.rs` and `src/ui/wizard.rs`: Tune to my room, the measuring and its window (D-42).
 * `src/coach.rs`: meter readings → one plain-language tip.
+* `tests/room_bench.py`: how much Room echo helps, in simulated rooms; anyone can run it.
 * `src/theme.rs`: Phosphor Modern (ported from Phosphor's `_MODERN` tokens) and System looks.
 
 ## Roadmap
@@ -180,6 +201,15 @@ Every design decision, with its reasons and what was rejected, is in
 [docs/DECISIONS.md](docs/DECISIONS.md), including what has and hasn't been
 verified for each version. Licensing in one place: [docs/LICENSING.md](docs/LICENSING.md).
 Tests and the by-hand release check: [docs/TESTING.md](docs/TESTING.md).
+
+## AI assistance
+
+Much of this program's code and documentation was written with AI tools
+(Claude, by Anthropic) under Dennis Godowsky's direction; he is its author and
+answers for it. Commits with significant AI output carry an `Assisted-by:`
+line. What was tested, on what, and what was not is in
+[docs/TESTING.md](docs/TESTING.md); nothing there is claimed to have been
+tested by a person unless it says so.
 
 ## License
 

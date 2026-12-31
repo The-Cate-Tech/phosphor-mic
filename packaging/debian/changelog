@@ -1,3 +1,9 @@
+phosphor-mic (0.2.0) unstable; urgency=medium
+
+  * Tune to my room and room echo reduction inside words. See CHANGELOG.md.
+
+ -- Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com>  Wed, 30 Dec 2026 12:00:00 -0500
+
 phosphor-mic (0.1.1) unstable; urgency=medium
 
   * First Debian package. See CHANGELOG.md for what changed in the app.

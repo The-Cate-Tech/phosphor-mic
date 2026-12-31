@@ -3,14 +3,14 @@
 #
 # RPM for RHEL 10 / Rocky 10 / AlmaLinux 10 and Fedora. The primary package.
 # Built offline from the vendored tarball, which carries this spec:
-#   rpmbuild -ta phosphor-mic-0.1.1-vendored.tar.gz
+#   rpmbuild -ta phosphor-mic-0.2.0-vendored.tar.gz
 
 # The release profile strips the binary, so there is nothing to split off.
 %global debug_package %{nil}
 %global app_id io.github.the_cate_tech.PhosphorMic
 
 Name:           phosphor-mic
-Version:        0.1.1
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Clean up your voice in real time
 # The app is GPL-3.0-or-later. The rest are the Rust crates and the noise
@@ -78,6 +78,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_datadir}/icons/hicolor/*/apps/%{app_id}.*
 
 %changelog
+* Wed Dec 30 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.0-1
+- Tune to my room, room echo reduction inside words, Check for Updates
+
 * Wed Dec 23 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.1.1-1
 - First RPM. Reconnects after a PipeWire restart, recordings survive a crash or
   logout, and the other fixes listed in CHANGELOG.md

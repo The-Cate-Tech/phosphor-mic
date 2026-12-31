@@ -471,6 +471,114 @@ set up (`user-dirs.dirs`). Without one the path looks normal inside but is
 thrown away on exit, takes included. If the folder isn't there, recordings go
 to the app's own data folder, `~/.var/app/<app id>/data/Recordings`.
 
+### D-41 · Echo inside words: a late-reverberation suppressor (0.2.0)
+**Problem.** "Room echo" was a downward expander: it could only act in the
+pauses. Measured on the room bench (tests/room_bench.py: three simulated rooms,
+two distances, three voices) it changed the intelligibility score (eSTOI) by
+-0.002 at 65% and -0.018 at 100% (measured in the 0.2.0 code with the new
+stage switched off and the old strengths put back). It was close to useless for the thing people
+without a treated room need most.
+
+**Decision.** A new stage, `src/dereverb.rs`, before the rest of the chain. In
+each of 257 frequency bands it takes the level of 64 ms ago, faded by the
+room's decay time, as the echo still in the air, and turns the band down by the
+share of the present sound that explains (Lebart, Boucher and Denbigh, 2001),
+never by more than 14 dB. Rising is instant, so word starts aren't dulled.
+512-sample frames, 128 apart: 11 ms of delay, a fraction of a percent of one core.
+
+**Measured** (final build, change against Room echo at 0, average of 18 cases):
+
+| Slider | eSTOI | SI-SDR | Pauses between words | Cost on a voice with no room |
+|---|---|---|---|---|
+| 45% | +0.026 | +0.6 dB | 2.1 dB quieter | eSTOI 0.992 of 1 |
+| 65% | +0.032 | +0.8 dB | 3.1 dB quieter | 0.985 |
+| 100% | +0.033 | +1.0 dB | 4.7 dB quieter | 0.967 |
+
+It helps most where things are worst: empty room at 60 cm, 0.63 to 0.70 at
+100%; bedroom at 25 cm, no change. A decay time guessed 40% short or 50% long
+still gave +0.031, so the measurement doesn't have to be exact.
+
+**What it can't do.** First reflections (a desk, a near wall) arrive inside the
+64 ms and are left alone. And distance wins: in the simulated office, 25 cm
+instead of 60 cm is worth +0.13, about three times the slider.
+
+**Rejected.**
+* *Weighted prediction error (WPE)*, the usual linear method: +0.016 offline
+  with one microphone, and worse than nothing when run frame by frame (and
+  numerically unstable). It's built for several microphones.
+* *Longer frames* (1024/256): +0.004 for twice the delay.
+* *Stronger subtraction or a lower floor*: quieter pauses, lower scores.
+* *An AI model*: still none that is open, permissively licensed and real-time
+  (D-30); DeepFilterNet, which we ship for noise, takes about 2 dB off reverb.
+
+The expander stays, at about half its old strength (threshold 16 instead of
+10 dB under the voice, ratio 2.5 instead of 4, at most 12 dB): combined with
+the new stage that scored +0.033 at 100% where the old strength scored +0.008.
+
+New direct dependency: `realfft` (MIT OR Apache-2.0). It was already compiled
+in through deep-filter-rt, so nothing new is linked.
+
+### D-42 · "Tune to my room" (0.2.0)
+People without an audio background can't be expected to know what "room echo
+40%" should be. So the app measures instead of asking: three recordings from
+the microphone, before any processing (`src/tune.rs`).
+
+* **Quiet, 3 s:** the room's noise level, and whether it's mostly rumble.
+* **A sentence, 11 s:** voice level and clipping, how far S sounds stand out,
+  how much loud and quiet moments differ, pops (the pop detector is run over
+  it), and how far the level falls right after a word ends.
+* **One clap:** how long the room rings (Schroeder's backward integration,
+  fitted from 5 to 25 dB down). Within 10% in the simulated rooms when the
+  background is quiet.
+
+If the clap is skipped, or the room's own noise is within 35 dB of the clap,
+the decay time is worked out from the falls after words instead. That was
+within 25% in the two livelier rooms, but read the bedroom as 0.5 s instead of
+0.35: it can't see below roughly 0.45 s, because a voice has a fade of its
+own. How far the level falls after words covers that case. (With a loud fan, a clap measured an empty room as 0.4 s instead of 0.9:
+the noise hides the end of the decay. Hence the 35 dB rule.)
+
+The result page says what was found and what was set, and saves its strongest
+words for what software can't do: clipping, a far microphone, a bare room.
+The sentence was written for this app; it has hard P, B and S sounds on purpose.
+
+**Privacy.** The three recordings live in memory for the half minute and are
+dropped. One number is kept in the settings file: the room's decay time. It
+belongs to the room, not to a preset, so choosing another preset keeps it.
+
+**Rejected.** A sweep tone through the speakers (the standard way to measure
+a room): it measures the speakers' position, not the mouth's, and many people
+here are on headphones. Measuring continuously in the background: surprising,
+and a wizard run once is easier to trust.
+
+### D-43 · Check for Updates asks the repository (0.2.0)
+Suite standard: when running from the RPM, the menu's Check for Updates runs
+`dnf check-update` against the Phosphor repository (never GitHub, which can be
+ahead of it), reports the version, and opens Software to install. The app
+itself never installs anything and needs no password. Hidden in the AppImage,
+the Flatpak and source builds, which update by other means.
+
+**A gap in the standard command, found while testing this (2026-12-30).** On
+Rocky 10.3, with 0.1.1 installed and a signed test repository holding 0.2.0,
+the command run by an ordinary account exited with 0 and printed no update:
+the wrong answer. Each account has its own dnf cache; the repository's key
+isn't in it, `--assumeno` declines to add it, and dnf then skips the
+repository and still reports success. Run as root with the key in place, the
+same command answered 100 and "0.2.0-1.el10". The live Phosphor repository
+behaved the same way for an ordinary account.
+
+* Chosen for now: never turn that into "newest". When dnf's messages show it
+  skipped the repository, the app says it couldn't check from this account
+  and offers to open Software, which reads the repository through the system
+  service and does have the key.
+* Not done, Dennis's call because it's a suite rule: letting the check accept
+  the key (`-y`) so it gives a real answer. The key file is installed by the
+  signed `phosphor-repo` package, so little is added, but the suite's rule is
+  that helpers never hand dnf `-y`.
+* So today most people who click it will be sent to Software instead of
+  getting a version number. Every app that follows the standard is likely
+  affected the same way; only Mic was tested here.
+
 ### D-39 · Name, version and author in the window
 A small line at the bottom, outside the scrolling part, so it's always there
 and never in the way: "Phosphor Mic 0.1.1 · By Dennis Godowsky, a.k.a.

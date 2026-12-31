@@ -88,7 +88,7 @@ RPM, .deb and Arch packages build offline from the vendored tarball
 
 ```bash
 make tarballs
-rpmbuild -ta dist/phosphor-mic-0.1.1-vendored.tar.gz
+rpmbuild -ta dist/phosphor-mic-0.2.0-vendored.tar.gz
 ```
 
 Release files are built and tested on Rocky Linux and attached by hand. A

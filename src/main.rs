@@ -6,11 +6,14 @@
 //!   phosphor-mic                         open the GUI
 //!   phosphor-mic --headless [--preset ID] [--input NODE] [--record] [--seconds N]
 //!                                        run the virtual mic without a window
-//!   phosphor-mic --process IN.wav OUT.wav [--preset ID]
+//!   phosphor-mic --process IN.wav OUT.wav [--preset ID] [--room-seconds S]
 //!                                        run the chain on a file (no PipeWire)
+//!   phosphor-mic --measure QUIET.wav SPEECH.wav [CLAP.wav]
+//!                                        what "Tune to my room" would say about them
 
 mod coach;
 mod denoise;
+mod dereverb;
 mod dsp;
 mod engine;
 mod integrate;
@@ -18,6 +21,7 @@ mod params;
 mod recorder;
 mod settings;
 mod theme;
+mod tune;
 mod ui;
 
 use params::{Params, Preset};
@@ -32,7 +36,8 @@ fn usage() {
          Usage:\n  \
          phosphor-mic                          open the window\n  \
          phosphor-mic --headless [--preset ID] [--input NODE_NAME] [--record] [--seconds N]\n  \
-         phosphor-mic --process IN.wav OUT.wav [--preset ID]\n\n\
+         phosphor-mic --process IN.wav OUT.wav [--preset ID] [--room-seconds S]\n  \
+         phosphor-mic --measure QUIET.wav SPEECH.wav [CLAP.wav]\n\n\
          Presets: {}",
         Preset::ALL
             .iter()
@@ -47,7 +52,7 @@ fn check_args(args: &[String]) -> Result<(), String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--help" | "-h" | "--version" | "-V" | "--headless" | "--record" => {}
-            "--preset" | "--input" | "--seconds" => {
+            "--preset" | "--input" | "--seconds" | "--room-seconds" => {
                 if it.next().is_none_or(|v| v.starts_with("--")) {
                     return Err(format!("{a} needs a value"));
                 }
@@ -55,6 +60,16 @@ fn check_args(args: &[String]) -> Result<(), String> {
             "--process" => {
                 if it.next().is_none() || it.next().is_none() {
                     return Err("--process needs an input and an output file".into());
+                }
+            }
+            "--measure" => {
+                if it.next().is_none() || it.next().is_none() {
+                    return Err("--measure needs a quiet and a speech recording".into());
+                }
+                // The clap recording is optional.
+                let mut rest = it.clone();
+                if rest.next().is_some_and(|v| !v.starts_with("--")) {
+                    it.next();
                 }
             }
             _ => return Err(format!("unknown option '{a}'")),
@@ -100,14 +115,37 @@ fn main() -> ExitCode {
             usage();
             return ExitCode::FAILURE;
         };
-        let params = match preset_params() {
-            Ok(p) => p.unwrap_or_else(|| settings::Settings::load().params),
+        let mut params = match preset_params() {
+            Ok(p) => p.unwrap_or_else(|| settings::Settings::load().effective_params()),
             Err(e) => {
                 eprintln!("phosphor-mic: {e}");
                 return ExitCode::FAILURE;
             }
         };
+        match flag_value("--room-seconds").map(|v| v.parse::<f32>()) {
+            None => {}
+            Some(Ok(v)) if (0.1..=2.0).contains(&v) => params.room_secs = v,
+            Some(_) => {
+                eprintln!("phosphor-mic: --room-seconds needs a number from 0.1 to 2");
+                return ExitCode::FAILURE;
+            }
+        }
         return match process_file(inp, out, params) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("phosphor-mic: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if let Some(i) = args.iter().position(|a| a == "--measure") {
+        let files: Vec<&String> = args[i + 1..]
+            .iter()
+            .take(3)
+            .take_while(|a| !a.starts_with("--"))
+            .collect();
+        return match measure_files(&files) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("phosphor-mic: {e}");
@@ -236,7 +274,7 @@ fn db_text(lin: f32) -> String {
 /// `seconds` if given, or on Ctrl+C / a termination signal. Either way any
 /// recording is finished properly.
 fn run_headless(st: settings::Settings, record: bool, seconds: Option<f32>) -> ExitCode {
-    let eng = engine::Engine::start(st.params, st.input.clone());
+    let eng = engine::Engine::start(st.effective_params(), st.input.clone());
     eprintln!(
         "Phosphor Mic running headless (input: {}).{}",
         st.input.as_deref().unwrap_or("system default"),
@@ -307,7 +345,8 @@ fn run_headless(st: settings::Settings, record: bool, seconds: Option<f32>) -> E
     }
 }
 
-fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
+/// A WAV file as mono samples, and its sample rate.
+fn read_mono(inp: &str) -> Result<(Vec<f32>, u32), String> {
     let mut reader = hound::WavReader::open(inp).map_err(|e| format!("{inp}: {e}"))?;
     let spec = reader.spec();
     let ch = spec.channels.max(1) as usize;
@@ -325,10 +364,44 @@ fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
                 .map_err(|e| e.to_string())?
         }
     };
-    let mut mono: Vec<f32> = interleaved
+    let mono = interleaved
         .chunks(ch)
         .map(|f| f.iter().sum::<f32>() / ch as f32)
         .collect();
+    Ok((mono, spec.sample_rate))
+}
+
+/// `--measure`: run "Tune to my room" on recordings instead of the live mic.
+fn measure_files(files: &[&String]) -> Result<(), String> {
+    let mut loaded = Vec::new();
+    for f in files {
+        let (x, rate) = read_mono(f)?;
+        if rate != engine::RATE {
+            return Err(format!("{f}: needs a 48000 Hz file, this one is {rate} Hz"));
+        }
+        loaded.push(x);
+    }
+    let [quiet, speech, ..] = &loaded[..] else {
+        return Err("--measure needs a quiet and a speech recording".into());
+    };
+    let m = tune::measure(quiet, speech, loaded.get(2).map(Vec::as_slice));
+    println!("{m:#?}");
+    let a = tune::advise(&m, speech, Preset::DynamicMic.params());
+    for l in &a.lines {
+        println!("{:?}  {}: {}", l.level, l.title, l.text);
+    }
+    println!("{:#?}", a.params);
+    Ok(())
+}
+
+fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
+    let (mut mono, rate) = read_mono(inp)?;
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: rate,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
 
     let mut dsp = dsp::Processor::new(spec.sample_rate as f32, params);
     let mut latency = dsp.latency_samples();
@@ -352,6 +425,14 @@ fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
             );
         }
     }
+    // Then the room's echo, as it does live (its timing is set for 48 kHz).
+    if params.room > 0.0 && !params.bypass && spec.sample_rate == engine::RATE {
+        let mut echo = dereverb::Dereverb::new(spec.sample_rate as f32);
+        mono.extend(std::iter::repeat_n(0.0, dereverb::LATENCY));
+        let mut side = vec![0.0; mono.len()];
+        echo.process(&mut mono, &mut side, params.room, params.room_secs, false);
+        latency += dereverb::LATENCY;
+    }
     mono.extend(std::iter::repeat_n(0.0, dsp.latency_samples()));
     let mut summary = dsp::BlockStats::default();
     for block in mono.chunks_mut(1024) {
@@ -360,7 +441,7 @@ fn process_file(inp: &str, out: &str, params: Params) -> Result<(), String> {
         summary.clipped |= st.clipped;
         summary.out_peak = summary.out_peak.max(st.out_peak);
     }
-    // Remove the limiter's look-ahead delay so output lines up with input.
+    // Remove every stage's delay so the output lines up with the input.
     let aligned = &mono[latency..];
 
     let out_spec = hound::WavSpec {

@@ -13,6 +13,7 @@
 //! latency can't creep up.
 
 use crate::denoise::Denoiser;
+use crate::dereverb::Dereverb;
 use crate::dsp::Processor;
 use crate::params::{Meters, Params, SharedParams};
 use pipewire as pw;
@@ -92,6 +93,51 @@ pub struct Shared {
     /// One-shot message for the GUI (errors, notices).
     pub message: Mutex<Option<String>>,
     pub shutdown: AtomicBool,
+    /// Raw microphone samples for "Tune to my room".
+    pub probe: Mutex<Probe>,
+}
+
+/// Collects the next `want` samples straight from the microphone, before any
+/// processing. The audio thread only fills space that is already there.
+#[derive(Default)]
+pub struct Probe {
+    buf: Vec<f32>,
+    want: usize,
+}
+
+impl Probe {
+    /// Start collecting `samples` samples.
+    pub fn start(&mut self, samples: usize) {
+        self.buf = Vec::with_capacity(samples);
+        self.want = samples;
+    }
+
+    /// How much has arrived, 0..=1.
+    pub fn progress(&self) -> f32 {
+        if self.want == 0 {
+            1.0
+        } else {
+            self.buf.len() as f32 / self.want as f32
+        }
+    }
+
+    /// Loudest sample of the last tenth of a second, for a level display.
+    pub fn recent_peak(&self) -> f32 {
+        let from = self.buf.len().saturating_sub(4800);
+        self.buf[from..].iter().fold(0.0, |a, v| a.max(v.abs()))
+    }
+
+    /// Stop and hand over what was collected.
+    pub fn take(&mut self) -> Vec<f32> {
+        self.want = 0;
+        std::mem::take(&mut self.buf)
+    }
+
+    fn feed(&mut self, x: &[f32]) {
+        let room = self.want.saturating_sub(self.buf.len());
+        // Within the reserved capacity: no allocation on the audio thread.
+        self.buf.extend_from_slice(&x[..x.len().min(room)]);
+    }
 }
 
 impl Shared {
@@ -134,6 +180,7 @@ impl Engine {
             last_take: Mutex::new(None),
             message: Mutex::new(None),
             shutdown: AtomicBool::new(false),
+            probe: Mutex::new(Probe::default()),
         });
 
         // ~10 s of (raw, processed) pairs for the recorder, so a busy disk
@@ -198,6 +245,8 @@ struct Pipeline {
     dsp: Processor,
     denoiser: Option<Denoiser>,
     denoise_on: bool,
+    dereverb: Dereverb,
+    dereverb_on: bool,
     /// Delays `raw` by the limiter's look-ahead, so raw and processed takes
     /// line up to the sample.
     raw_delay: Vec<f32>,
@@ -358,6 +407,8 @@ fn pw_thread_main(
             dsp,
             denoiser,
             denoise_on: false,
+            dereverb: Dereverb::new(RATE as f32),
+            dereverb_on: false,
             // Replaced at the start of every connection.
             mon_prod: HeapRb::new(1).split().0,
             out_prod: HeapRb::new(1).split().0,
@@ -579,6 +630,9 @@ fn pw_main(
                     for v in &pl.raw[..n] {
                         in_peak = in_peak.max(v.abs());
                     }
+                    if let Ok(mut probe) = d.shared.probe.try_lock() {
+                        probe.feed(&pl.raw[..n]);
+                    }
                     // AI noise removal first, so the rest of the chain works on
                     // a clean voice. `raw` becomes the equally delayed dry copy.
                     let mut noise_gr = 0.0;
@@ -597,6 +651,23 @@ fn pw_main(
                     } else {
                         pl.denoise_on = false;
                     }
+                    // Then the room's echo inside words. It delays `raw` to match.
+                    let mut echo_gr = 0.0;
+                    if params.room > 0.0 {
+                        if !pl.dereverb_on {
+                            pl.dereverb.reset();
+                            pl.dereverb_on = true;
+                        }
+                        echo_gr = pl.dereverb.process(
+                            &mut pl.work[..n],
+                            &mut pl.raw[..n],
+                            params.room,
+                            params.room_secs,
+                            params.bypass,
+                        );
+                    } else {
+                        pl.dereverb_on = false;
+                    }
                     for v in &mut pl.raw[..n] {
                         std::mem::swap(v, &mut pl.raw_delay[pl.raw_delay_pos]);
                         pl.raw_delay_pos = (pl.raw_delay_pos + 1) % pl.raw_delay.len();
@@ -610,6 +681,9 @@ fn pw_main(
                         d.shared.denoise_available.store(false, Ordering::Relaxed);
                     }
                     stats.noise_gr_db = if params.bypass { 0.0 } else { noise_gr };
+                    if !params.bypass {
+                        stats.room_gr_db = stats.room_gr_db.max(echo_gr);
+                    }
                     d.shared.meters.publish(&stats);
                     let _ = pl.out_prod.push_slice(&pl.work[..n]);
                     if d.shared.monitoring.load(Ordering::Relaxed) {

@@ -76,6 +76,11 @@ print('versions:', sh('pipewire','--version').stdout.split('\n')[1].strip(), '|'
 # 1 CLI
 ok('cli: --help', sh(BIN,'--help').returncode==0)
 ok('cli: unknown option refused', sh(BIN,'--headles').returncode!=0)
+# Tune to my room, on files: a quiet room, then "words" (bursts with a dying tail)
+t=np.arange(SR*10)/SR%0.9; words=(np.where(t<0.35,1.0,0.6*10**(-3*(t-0.35)/0.6))*rng.standard_normal(SR*10)*0.1).astype('<f4')
+save(f'{HOME}/quiet.wav',(rng.standard_normal(SR*3)*3e-4).astype('<f4')); save(f'{HOME}/words.wav',words+(rng.standard_normal(SR*10)*3e-4).astype('<f4'))
+r=sh(BIN,'--measure',f'{HOME}/quiet.wav',f'{HOME}/words.wav'); m=re.search(r't60: Some\(\s*([\d.]+)',r.stdout)
+ok('tune to my room measures a 0.6 s room from speech', r.returncode==0 and m and 0.4<float(m.group(1))<0.85 and 'Room:' in r.stdout, m.group(1) if m else r.stderr[-200:])
 # 2 processing + recording, Ctrl+C
 pl=play()
 h=bg([BIN,'--headless','--preset','sm7b','--record'],f'{HOME}/h.log'); time.sleep(4)
@@ -97,6 +102,11 @@ h=bg([BIN,'--headless','--preset','clean','--record','--seconds','4'],f'{HOME}/h
 f2=sorted(set(glob.glob(REC+'/*raw.wav'))-set(f)); r,_=wav(f2[0]); p,_=wav(f2[0].replace('raw','processed'))
 s=slice(2*SR,2*SR+4800); lags=range(-100,101); c=[float(np.dot(r[s],p[s.start+l:s.stop+l])) for l in lags]
 ok('raw and processed takes line up', abs(lags[int(np.argmax(c))])<=2, f'{lags[int(np.argmax(c))]} samples')
+# and with every stage on (noise removal and room echo each add their own delay)
+h=bg([BIN,'--headless','--preset','shotgun','--record','--seconds','4'],f'{HOME}/h2b.log'); h.wait(15)
+f3=sorted(set(glob.glob(REC+'/*raw.wav'))-set(f)-set(f2)); r,_=wav(f3[0]); p,_=wav(f3[0].replace('raw','processed'))
+c=[float(np.dot(r[s],p[s.start+l:s.stop+l])) for l in lags]
+ok('they still line up with every stage on', abs(lags[int(np.argmax(c))])<=2, f'{lags[int(np.argmax(c))]} samples')
 stop(pl)
 # 3 the user makes Phosphor Mic the system default: no loop, real mic still used
 h=bg([BIN,'--headless','--preset','clean'],f'{HOME}/h3.log'); time.sleep(3)

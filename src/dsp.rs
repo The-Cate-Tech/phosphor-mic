@@ -7,7 +7,8 @@
 //! de-esser → leveler → output gain → look-ahead limiter.
 //!
 //! Honest limits, also shown in the UI:
-//! * "Room" is a downward expander. It shortens the audible decay *between*
+//! * "Room" here is a downward expander (the echo inside words is handled
+//!   before this chain, in dereverb.rs). It shortens the audible decay *between*
 //!   words; it cannot remove reflections that overlap the words themselves.
 //! * "Pops" cuts the low band only while a plosive burst dominates it. It
 //!   can't restore the consonant a pop buried, so mic technique still wins.
@@ -332,9 +333,12 @@ impl Processor {
         // Derived per-block settings.
         let pop_k = lerp(6.0, 2.5, p.pops); // low/high ratio that counts as a pop
         let pop_max_db = 30.0 * p.pops;
-        let room_offset_db = lerp(30.0, 10.0, p.room);
-        let room_ratio = lerp(1.0, 4.0, p.room);
-        let room_range_db = 20.0 * p.room;
+        // Gentler than before 0.2.0: the echo stage (dereverb.rs) now does
+        // the real work, and at its old strength this expander cost more
+        // clarity than it gave (docs/DECISIONS.md D-41).
+        let room_offset_db = lerp(30.0, 16.0, p.room);
+        let room_ratio = lerp(1.0, 2.5, p.room);
+        let room_range_db = 12.0 * p.room;
         let s_thresh = lerp(0.65, 0.30, p.harsh_s);
         let s_max_db = 12.0 * p.harsh_s;
         let lvl_thresh_db = lerp(-14.0, -30.0, p.leveler);
@@ -698,7 +702,7 @@ mod tests {
         let mut x = noise(48_000, 0.3, 3);
         for (i, v) in x.iter_mut().enumerate().skip(24_000) {
             let t = (i - 24_000) as f32 / FS;
-            *v *= (-t * 6.9).exp(); // ~60 dB per second decay
+            *v *= (-t * 13.8).exp(); // 60 dB in half a second
         }
         let base = Params {
             pops: 0.0,
@@ -716,8 +720,9 @@ mod tests {
         // Compare the late tail (300–500 ms after the word ends).
         let tail = 24_000 + 14_400..24_000 + 24_000;
         let diff = lin_to_db(rms(&on[tail.clone()]) / rms(&off[tail]));
-        assert!(st.room_gr_db > 6.0);
-        assert!(diff < -6.0, "tail only reduced {diff} dB");
+        // Gentle on purpose since 0.2.0: the echo stage does the main work.
+        assert!(st.room_gr_db > 3.0, "only {} dB", st.room_gr_db);
+        assert!(diff < -3.0, "tail only reduced {diff} dB");
         // The word itself stays close to its original level.
         let word = 4_800..20_000;
         let wdiff = lin_to_db(rms(&on[word.clone()]) / rms(&off[word]));

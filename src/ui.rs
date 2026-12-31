@@ -20,6 +20,8 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+mod wizard;
+
 const POLL_MS: u64 = 50;
 const CREDIT: &str = concat!(
     "Phosphor Mic ",
@@ -241,6 +243,8 @@ struct Ui {
     preset_row: adw::ComboRow,
     preset_model: gtk::StringList,
     preset_entries: RefCell<Vec<PresetEntry>>,
+    tune_row: adw::ActionRow,
+    tune_btn: gtk::Button,
     processing_row: adw::SwitchRow,
     monitor_row: adw::SwitchRow,
     monitor_mismatch: Cell<u32>,
@@ -335,7 +339,7 @@ fn build(app: &adw::Application) {
     let settings = Settings::load();
     let themer = Themer::install();
     themer.apply(Look::from_id(&settings.look));
-    let engine = Engine::start(settings.params, settings.input.clone());
+    let engine = Engine::start(settings.effective_params(), settings.input.clone());
 
     // ---------------------------------------------------------- header --
     let header = adw::HeaderBar::new();
@@ -367,6 +371,7 @@ fn build(app: &adw::Application) {
 
     let menu = gio::Menu::new();
     let m1 = gio::Menu::new();
+    m1.append(Some("Tune to My Room…"), Some("app.tune"));
     m1.append(Some("Open Recordings Folder"), Some("app.open-folder"));
     m1.append(Some("Reset to Preset"), Some("app.reset"));
     m1.append(Some("Delete This Preset…"), Some("app.delete-preset"));
@@ -382,6 +387,9 @@ fn build(app: &adw::Application) {
     }
     menu.append_section(None, &m2);
     let m3 = gio::Menu::new();
+    if installed_from_rpm() {
+        m3.append(Some("Check for Updates"), Some("app.check-updates"));
+    }
     m3.append(Some("About Phosphor Mic"), Some("app.about"));
     menu.append_section(None, &m3);
     let menu_btn = gtk::MenuButton::builder()
@@ -439,8 +447,20 @@ fn build(app: &adw::Application) {
     status_row.add_prefix(&gtk::Image::from_icon_name(
         "audio-input-microphone-symbolic",
     ));
+    let tune_row = adw::ActionRow::builder()
+        .title("Tune to my room")
+        .subtitle_lines(3)
+        .build();
+    let tune_btn = gtk::Button::builder()
+        .label("Start")
+        .valign(gtk::Align::Center)
+        .action_name("app.tune")
+        .build();
+    tune_row.add_suffix(&tune_btn);
+    tune_row.set_activatable_widget(Some(&tune_btn));
     mic_group.add(&input_row);
     mic_group.add(&preset_row);
+    mic_group.add(&tune_row);
     mic_group.add(&status_row);
 
     // ----------------------------------------------------------- levels --
@@ -497,7 +517,7 @@ fn build(app: &adw::Application) {
         ),
         (
             "Room echo",
-            "Shortens the ring between words, not echo inside them.",
+            "Turns down the room’s ring, inside words and between them. Adds 11 ms of delay.",
             Knob::Room,
             (0.0, 100.0, 1.0),
             true,
@@ -660,6 +680,8 @@ fn build(app: &adw::Application) {
         preset_row,
         preset_model,
         preset_entries: RefCell::new(Vec::new()),
+        tune_row,
+        tune_btn,
         processing_row,
         monitor_row,
         monitor_mismatch: Cell::new(0),
@@ -678,6 +700,7 @@ fn build(app: &adw::Application) {
 
     ui.rebuild_presets();
     ui.load_widgets_from_settings();
+    ui.update_tune_row();
     ui.connect_signals(app);
     ui.update_actions(false);
     ui.check_integration();
@@ -698,7 +721,143 @@ fn build(app: &adw::Application) {
     ui.window.present();
 }
 
+/// Running from the RPM (not the AppImage, the Flatpak or a source build), on
+/// a system with dnf: the only case where the repository can be asked.
+fn installed_from_rpm() -> bool {
+    std::env::current_exe().is_ok_and(|p| p == std::path::Path::new("/usr/bin/phosphor-mic"))
+        && !std::path::Path::new("/.flatpak-info").exists()
+        && std::path::Path::new("/usr/bin/dnf").exists()
+}
+
+/// Why an update check gave no answer.
+#[derive(Debug, PartialEq)]
+enum NoAnswer {
+    /// dnf ran but couldn't read the repository as this user.
+    Unreadable,
+    /// Anything else: no network, no dnf.
+    Failed,
+}
+
+/// What `dnf check-update phosphor-mic` said. `Ok(None)`: this is the newest.
+/// `Ok(Some(version))`: an update is ready. dnf exits with 100 for that and
+/// prints "name.arch  version  repository".
+///
+/// dnf also exits with 0 when it skipped the repository. That happens to an
+/// ordinary account on a signed repository: each account has its own dnf
+/// cache, the repository's key isn't in it yet, and `--assumeno` declines to
+/// add it. Calling that "newest" would be a wrong answer (D-43).
+fn update_from_dnf(
+    code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Result<Option<String>, NoAnswer> {
+    if stderr.contains("GPG") || stderr.contains("Ignoring repositories") {
+        return Err(NoAnswer::Unreadable);
+    }
+    match code {
+        Some(0) => Ok(None),
+        Some(100) => Ok(Some(
+            stdout
+                .lines()
+                .find(|l| l.starts_with("phosphor-mic."))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("a newer version")
+                .to_string(),
+        )),
+        _ => Err(NoAnswer::Failed),
+    }
+}
+
+/// Ask the Phosphor repository (never GitHub: the repository is what Software
+/// installs from, and the two can differ). Needs no password; installs nothing.
+fn ask_dnf() -> Result<Option<String>, NoAnswer> {
+    let run = |repos: &[&str]| {
+        std::process::Command::new("dnf")
+            .args(["-q", "--assumeno", "check-update", "--refresh"])
+            .args(repos)
+            .arg("phosphor-mic")
+            .env("LC_ALL", "C")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|_| NoAnswer::Failed)
+            .and_then(|o| {
+                update_from_dnf(
+                    o.status.code(),
+                    &String::from_utf8_lossy(&o.stdout),
+                    &String::from_utf8_lossy(&o.stderr),
+                )
+            })
+    };
+    run(&["--disablerepo=*", "--enablerepo=phosphor"]).or_else(|e| match e {
+        NoAnswer::Unreadable => Err(e),
+        NoAnswer::Failed => run(&[]),
+    })
+}
+
+fn open_software(ui: &Rc<Ui>) {
+    let opened = std::process::Command::new("gnome-software")
+        .arg("--mode=updates")
+        .spawn()
+        .is_ok();
+    if !opened {
+        ui.toasts.add_toast(toast(
+            "To install it, run in a terminal: sudo dnf upgrade phosphor-mic",
+        ));
+    }
+}
+
 impl Ui {
+    fn check_updates(self: &Rc<Self>) {
+        self.toasts.add_toast(toast("Checking for updates…"));
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            let t = match gio::spawn_blocking(ask_dnf).await {
+                Ok(Ok(None)) => toast(&format!("Phosphor Mic {VERSION} is the newest version")),
+                Ok(Ok(Some(v))) => {
+                    let t = toast_with_button(
+                        &format!("Version {v} is ready to install"),
+                        "Open Software",
+                        10,
+                    );
+                    let ui2 = ui.clone();
+                    t.connect_button_clicked(move |_| open_software(&ui2));
+                    t
+                }
+                Ok(Err(NoAnswer::Unreadable)) => {
+                    let t = toast_with_button(
+                        "Couldn’t check from this account. Software shows any update.",
+                        "Open Software",
+                        10,
+                    );
+                    let ui2 = ui.clone();
+                    t.connect_button_clicked(move |_| open_software(&ui2));
+                    t
+                }
+                _ => toast("Couldn't check for updates. Is this computer online?"),
+            };
+            ui.toasts.add_toast(t);
+        });
+    }
+
+    /// The row says whether this room has been measured.
+    fn update_tune_row(&self) {
+        match self.settings.borrow().room_secs {
+            Some(t) => {
+                self.tune_row.set_subtitle(&format!(
+                    "Done: it rings for about {t:.1} s. Run again after moving the mic or changing rooms."
+                ));
+                self.tune_btn.set_label("Run Again");
+                self.tune_btn.remove_css_class("suggested-action");
+            }
+            None => {
+                self.tune_row.set_subtitle(
+                    "Half a minute: measures your room and your voice, then sets every slider",
+                );
+                self.tune_btn.add_css_class("suggested-action");
+            }
+        }
+    }
+
     fn engine<R>(&self, f: impl FnOnce(&Engine) -> R) -> Option<R> {
         self.engine.borrow().as_ref().map(f)
     }
@@ -725,7 +884,7 @@ impl Ui {
     }
 
     fn params_changed(&self) {
-        let p = self.settings.borrow().params;
+        let p = self.settings.borrow().effective_params();
         self.engine(|e| e.set_params(&p));
         self.dirty.set(true);
     }
@@ -822,6 +981,16 @@ impl Ui {
         });
 
         // ---- app actions ----
+        let a = gio::SimpleAction::new("tune", None);
+        let ui = self.clone();
+        a.connect_activate(move |_, _| ui.tune_dialog());
+        app.add_action(&a);
+
+        let a = gio::SimpleAction::new("check-updates", None);
+        let ui = self.clone();
+        a.connect_activate(move |_, _| ui.check_updates());
+        app.add_action(&a);
+
         let open = gio::SimpleAction::new("open-folder", None);
         let ui = self.clone();
         open.connect_activate(move |_, _| ui.open_recordings());
@@ -1566,6 +1735,33 @@ mod tests {
                 dev(3, "pci", "Built-in"),
             ]),
             ["USB Audio (usb-a)", "USB Audio (usb-b)", "Built-in"]
+        );
+    }
+
+    #[test]
+    fn dnf_answers_are_understood() {
+        assert_eq!(update_from_dnf(Some(0), "", ""), Ok(None));
+        assert_eq!(
+            update_from_dnf(
+                Some(100),
+                "\nphosphor-mic.x86_64   0.2.1-1.el10   phosphor\n",
+                ""
+            ),
+            Ok(Some("0.2.1-1.el10".into()))
+        );
+        assert_eq!(
+            update_from_dnf(Some(1), "", "Error: no network"),
+            Err(NoAnswer::Failed)
+        );
+        assert_eq!(update_from_dnf(None, "", ""), Err(NoAnswer::Failed));
+        // An ordinary account on a signed repository: dnf skips it and still exits with 0.
+        assert_eq!(
+            update_from_dnf(
+                Some(0),
+                "",
+                "Importing GPG key 0xA53D7305:\n From : /etc/pki/rpm-gpg/RPM-GPG-KEY-phosphor\n"
+            ),
+            Err(NoAnswer::Unreadable)
         );
     }
 

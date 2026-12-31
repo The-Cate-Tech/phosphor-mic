@@ -1,9 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-30
+
+For rooms that aren't studios: a bedroom, a kitchen table, a bare office.
+
+**New**
+- **Tune to my room.** Stay quiet for three seconds, read one sentence, clap once. Phosphor Mic measures the room's noise, how long the room rings, how loud you are, your pops and your S sounds, sets every slider to match, and tells you in plain words what only you can fix. Nothing is saved to disk. It's the first row under Microphone, and in the menu.
+- **Room echo now works inside words**, not only in the pauses. A new stage estimates the room's fading echo from how long the room rings and turns it down. Measured in 18 simulated cases (three rooms, two distances, three voices): the intelligibility score rose in every room and distance but the least echoey one (a bedroom at 25 cm, where there was nothing to gain), and most where it was worst (an empty room at 60 cm: 0.63 to 0.70 at full). The pauses between words got 3 to 5 dB quieter on average. The old slider, measured the same way, changed nothing at 65% and made speech slightly less clear at 100%.
+- **Check for Updates** in the menu when installed from the RPM. It asks the Phosphor repository and opens Software if there's a newer version. When dnf can't read the repository from your account, it says so and points to Software instead of claiming you're up to date (D-43).
+- On the command line: `--measure QUIET.wav SPEECH.wav [CLAP.wav]` prints what Tune to my room would say about recordings, and `--room-seconds` sets the room for `--process`.
+
+**Changed**
+- Room echo adds 11 ms of delay while it's above zero.
+- The part of Room echo that works between words is gentler; at its old strength it cost more clarity than it gave.
 
 **Fixed**
 - The Flatpak lost recordings on systems without a Music folder set up. They now go to the app's own folder there; *Menu → Open Recordings Folder* shows where.
+
+**Honest limits**
+- Software takes the edge off an echoey room; it doesn't turn it into a booth. In the same tests, moving from 60 cm to 25 cm from the microphone improved the score about three times as much as the slider at full.
+- The rooms were simulated and one of the three voices was a real recording. Nobody has listened to this in a real room yet; see docs/TESTING.md.
+
+**Downloads**
+- **RPM** (el10): from the Phosphor repository through Software or `dnf`, or the file below.
+- **AppImage**: one file, needs glibc 2.39+ (Rocky/RHEL 10, Fedora 40+, Ubuntu 24.04, Arch).
+- **Flatpak**: `flatpak install --user phosphor-mic-0.2.0.flatpak` (needs the GNOME 50 runtime from Flathub).
+- Source tarballs, plain and with all Rust crates included for building offline.
 
 ## 0.1.1 — 2026-12-23
 

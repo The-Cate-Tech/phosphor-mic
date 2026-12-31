@@ -19,10 +19,15 @@
     <ul>
       <li>Background noise: fans, hiss, keyboards and traffic</li>
       <li>Pops: bursts from “P” and “B”</li>
-      <li>Room echo: the ring between words</li>
+      <li>Room echo: the room’s ring, inside words and between them</li>
       <li>Harsh S: sharp “S” and “SH” sounds</li>
       <li>Level swings: loud and quiet moments evened out</li>
     </ul>
+    <p>
+      Not sure what to set? Tune to my room does it for you: stay quiet for
+      three seconds, read one sentence, clap once. It measures your room and
+      your voice, sets every slider, and tells you what only you can fix.
+    </p>
     <p>
       Hear yourself while you tune, compare with the raw mic, save your own
       presets, and record takes that keep both the raw and the cleaned-up sound.
@@ -45,6 +50,10 @@
       <image type="source" width="722" height="982">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-mic/main/docs/screenshots/main.png</image>
     </screenshot>
     <screenshot>
+      <caption>Tune to my room measures your room and your voice</caption>
+      <image type="source" width="642" height="722">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-mic/main/docs/screenshots/tune.png</image>
+    </screenshot>
+    <screenshot>
       <caption>One slider for each thing you can hear</caption>
       <image type="source" width="722" height="982">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-mic/main/docs/screenshots/fixes.png</image>
     </screenshot>
@@ -62,6 +71,17 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.2.0" date="2026-12-30">
+      <description>
+        <p>For rooms that aren’t studios. Tune to my room measures your room and your voice in half a minute and sets every slider, and Room echo now works inside words, not only in the pauses.</p>
+        <ul>
+          <li>Tune to my room: stay quiet, read a sentence, clap once</li>
+          <li>Room echo is turned down inside words too</li>
+          <li>Check for Updates in the menu</li>
+          <li>The Flatpak no longer loses recordings where there is no Music folder</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-23">
       <description>
         <p>A reliability release. The virtual microphone comes back by itself after the sound system restarts, and recordings survive a crash, a logout or Ctrl+C.</p>

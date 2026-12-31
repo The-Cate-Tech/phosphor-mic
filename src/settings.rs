@@ -23,6 +23,9 @@ pub struct Settings {
     /// The user removed the AppImage's menu launcher on purpose; stop
     /// suggesting it.
     pub appimage_menu_declined: bool,
+    /// How long the room rings, in seconds, as "Tune to my room" measured it.
+    /// It belongs to the room, not to a preset, so it's kept apart from them.
+    pub room_secs: Option<f32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -41,6 +44,7 @@ impl Default for Settings {
             look: crate::theme::Look::DEFAULT.id().into(),
             user_presets: Vec::new(),
             appimage_menu_declined: false,
+            room_secs: None,
         }
     }
 }
@@ -50,6 +54,16 @@ fn path() -> Option<PathBuf> {
 }
 
 impl Settings {
+    /// The settings to run with: the sliders, plus this room's own decay time
+    /// whichever preset they came from.
+    pub fn effective_params(&self) -> Params {
+        Params {
+            room_secs: self.room_secs.unwrap_or(0.5),
+            ..self.params
+        }
+        .sanitized()
+    }
+
     pub fn load() -> Settings {
         let Some(p) = path() else {
             return Settings::default();
