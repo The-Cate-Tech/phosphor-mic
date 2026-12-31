@@ -562,11 +562,18 @@ described below.) It never asks GitHub, which can be ahead of the repository.
 **Who it asks.** PackageKit first (`pkcon -p get-updates`), then plain dnf
 (`dnf check-update`, all enabled repositories) where PackageKit isn't running.
 
-* PackageKit is the system service behind GNOME Software and KDE Discover. On
-  RHEL, Rocky and Fedora it uses dnf's own library, the same repository files
-  and the same keys, so its answer is the one the software app will show. It
-  works for whichever repository the package came from: the Phosphor
+* PackageKit is the system service behind GNOME Software on RHEL and Rocky
+  10 and behind KDE Discover. It uses dnf's own library, the same repository
+  files and the same keys, so its answer is the one the software manager will
+  show. It works for whichever repository the package came from: the Phosphor
   repository today, a distribution's own later.
+* Known gap: on Fedora Workstation 44 and later, GNOME Software talks to dnf5
+  directly and no longer goes through PackageKit, so `pkcon` may be missing or
+  stale there and the dnf step answers. Asking the dnf5 daemon as a further
+  step isn't written. Nothing was tested on Fedora.
+* This is the suite's rule. The evidence, the options turned down and the
+  list of software managers are in SOFTWARE-MANAGERS.md in
+  The-Cate-Tech/phosphor-packages.
 * Why not dnf alone, as the suite standard said until now: found on
   2026-12-30 on Rocky 10.3, with 0.1.1 installed and a signed test repository
   holding 0.2.0. Run by an ordinary account, `dnf -q --assumeno check-update`
