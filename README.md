@@ -94,16 +94,9 @@ from Applications Menu* in it first, so you don't get two entries.
 
 ### Flatpak
 
-```bash
-flatpak install --user flathub org.gnome.Platform//50 org.gnome.Sdk//50 \
-    org.freedesktop.Sdk.Extension.rust-stable//25.08 \
-    org.freedesktop.Sdk.Extension.llvm20//25.08
-make flatpak            # builds and installs for your user
-flatpak run io.github.the_cate_tech.PhosphorMic
-```
-
-Or install a `phosphor-mic.flatpak` bundle from Releases:
-`flatpak install --user phosphor-mic.flatpak`.
+There is no Flatpak for now. The suite's RPMs come first, then AppImages. Why, and what has to
+happen before Flatpaks return, is in the suite's
+[ROADMAP](https://github.com/The-Cate-Tech/phosphor-suite/blob/main/ROADMAP.md#packages).
 
 ### AppImage
 
@@ -138,7 +131,7 @@ make install PREFIX=~/.local      # or: sudo make install
 ```
 
 Full steps per distro, what CRB is, and fixes for common errors:
-[docs/BUILDING.md](docs/BUILDING.md). None of this is needed for the Flatpak or
+[docs/BUILDING.md](docs/BUILDING.md). None of this is needed for the RPM or the
 AppImage.
 
 ## Use
