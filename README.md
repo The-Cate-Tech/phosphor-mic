@@ -211,6 +211,8 @@ line. What was tested, on what, and what was not is in
 [docs/TESTING.md](docs/TESTING.md); nothing there is claimed to have been
 tested by a person unless it says so.
 
+The policy for the whole suite: [AI-POLICY.md](AI-POLICY.md).
+
 ## License
 
 Copyright (C) 2026 Dennis Walter Godowsky.
