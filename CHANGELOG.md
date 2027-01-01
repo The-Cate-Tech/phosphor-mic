@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 — not released yet
+## 0.2.1 — 2027-01-01
 
 - **Check for Updates gives a real answer.** In 0.2.0 it asked `dnf`, which silently skips a signed repository when an ordinary account runs it, so most people were told it couldn't check. It now asks the system's package service (PackageKit, the one behind GNOME Software and KDE Discover) and falls back to dnf only where that isn't running (D-43).
 - **KDE**: with an update waiting, the button opens Discover on KDE and GNOME Software elsewhere.

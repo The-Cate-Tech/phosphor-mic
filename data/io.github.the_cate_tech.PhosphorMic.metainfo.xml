@@ -71,7 +71,7 @@
     <control>touch</control>
   </supports>
   <releases>
-    <release version="0.2.1" date="2026-12-31">
+    <release version="0.2.1" date="2027-01-01">
       <description>
         <p>Check for Updates now asks the system's package service, so it gives a real answer on every account, and opens Discover on KDE.</p>
       </description>
